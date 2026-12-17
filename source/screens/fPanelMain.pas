@@ -1290,26 +1290,16 @@ var
   ScaleControlSize, ScaleLabelWidth, ControlsWidth, IconTop: Integer;
   ScaleFactor: Single;
 
-  function GetGiCachePath(const ImagePath: WideString): WideString;
-  begin
-    // "GI," is the TImageGI mode selector, not part of the resource cache key.
-    // TImageGI strips it before calling TgiGI.SetImagePath.
-    if Copy(ImagePath, 1, 3) = 'GI,' then
-      Result := Copy(ImagePath, 4, Length(ImagePath))
-    else
-      Result := ImagePath;
-  end;
-
-  procedure PrepareScaledState(Image: TImageGI; const SourcePath: WideString; Size: TPoint);
+  procedure PrepareScaledState(Image: TImageGI; SourceSize: TPoint; Scale: Single);
   begin
     if Image = nil then
       Exit;
-    // The standard SimpleImageGI "center" mode leaves the bitmap at native
-    // dimensions. Resample it into a GraphBuf so the visible pixels enlarge.
-    Image.SetImagePath('GraphBuf');
-    Image.SetSize(Size);
-    if Image.GraphBufControl <> nil then
-      Image.GraphBufControl.LoadScaledGiPath(GetGiCachePath(SourcePath));
+    // Scale the existing GI child through the UI transform instead of
+    // replacing it with a temporary GraphBuf and a second resource load.
+    // This preserves the original cached image and its ownership tree.
+    Image.SetSize(SourceSize);
+    Image.DisplayScale := Scale;
+    Image.SetPosition(Classes.Point(0, 0));
   end;
 
 begin
@@ -1363,9 +1353,9 @@ begin
           Max(1, Round(ImageSize.Y * ScaleFactor))
       );
 
-      PrepareScaledState(Button.ImageNormal, NormalPath, ButtonSize);
-      PrepareScaledState(Button.ImageNormalActive, ActivePath, ButtonSize);
-      PrepareScaledState(Button.ImageDown, DownPath, ButtonSize);
+      PrepareScaledState(Button.ImageNormal, ImageSize, ScaleFactor);
+      PrepareScaledState(Button.ImageNormalActive, ImageSize, ScaleFactor);
+      PrepareScaledState(Button.ImageDown, ImageSize, ScaleFactor);
 
       Button.SetSize(ButtonSize);
       Button.PositionModeW := True;
