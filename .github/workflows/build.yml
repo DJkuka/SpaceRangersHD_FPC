@@ -24,6 +24,7 @@ on:
       - '!platform/GameCocoaCursor.pas'
       - '!native/sdl2-wasm.patch'
       - '!**/*.md'
+      - 'NOTICE.md'
   pull_request:
     branches: [main]
     paths:
