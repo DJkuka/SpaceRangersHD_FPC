@@ -7,6 +7,7 @@ interface
 uses
   Classes,
   EC_Struct,
+  GI_Frame,
   GI_GraphButton,
   GI_Image,
   GI_Label,
@@ -32,6 +33,13 @@ type
     DisplayedPlanetId: Cardinal;
     MessagePanel: TPanelGI;
     MessageMirrorPanel: TPanelScrollBarGI;
+    MessageMirrorFrame: TFrameGI;
+    MessageMirrorTitle: TLabelGI;
+    MessageMirrorScaleLabel: TLabelGI;
+    MessageMirrorScaleDownButton: TGraphButtonGI;
+    MessageMirrorScaleUpButton: TGraphButtonGI;
+    MessageMirrorIconSpacer: TObjectGI;
+    MessageMirrorScalePercent: Integer;
     BackgroundImage: TImageGI;
     ShipButton: TGraphButtonGI;
     GalaxyButton: TGraphButtonGI;
@@ -95,6 +103,9 @@ type
     procedure EnsureMessageMirrorPanel;
     procedure ClearMessageMirror;
     procedure RebuildMessageMirror(SkipLock: Boolean);
+    procedure MessageMirrorScaleDownClicked(Sender: TObjectGI);
+    procedure MessageMirrorScaleUpClicked(Sender: TObjectGI);
+    procedure UpdateMessageMirrorPosition;
     function RemoveDismissibleMessages(Key: WideString): Boolean;
     procedure MessageMouseEnter(Sender: TObjectGI);
     procedure MessageMouseLeave(Sender: TObjectGI);
@@ -172,6 +183,14 @@ constructor TfPanelMain.Create;
 begin
   inherited Create;
   NavigationLocked := False;
+  MessageMirrorPanel := nil;
+  MessageMirrorFrame := nil;
+  MessageMirrorTitle := nil;
+  MessageMirrorScaleLabel := nil;
+  MessageMirrorScaleDownButton := nil;
+  MessageMirrorScaleUpButton := nil;
+  MessageMirrorIconSpacer := nil;
+  MessageMirrorScalePercent := 175;
   AuxiliaryItems := TList.Create;
 end;
 
@@ -1133,19 +1152,77 @@ begin
 end;
 
 procedure TfPanelMain.EnsureMessageMirrorPanel;
+var
+  PanelSize: TPoint;
+  TextColor, FrameColor, FillColor: Cardinal;
 begin
   if MessageMirrorPanel <> nil then
     Exit;
   if (MessagePanel = nil) or not IsMessageMirrorEnabled then
     Exit;
+
   MessageMirrorPanel := TPanelScrollBarGI.Create(MessagePanel.Parent);
   MessageMirrorPanel.ScrollAxis := psaHorizontal;
   MessageMirrorPanel.ScrollType := pstAll;
   MessageMirrorPanel.SetDragScrollingEnabled(True);
-  MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, 46));
+
+  PanelSize := Classes.Point(MessagePanel.ClientSize.X, 80);
+  MessageMirrorPanel.SetSize(PanelSize);
   MessageMirrorPanel.SetPosition(
-      Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - 52))
+      Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - PanelSize.Y - 8))
   );
+
+  // TPanelGI has no background of its own. Draw a filled frame behind the icons.
+  MessageMirrorFrame := TFrameGI.Create(MessageMirrorPanel);
+  MessageMirrorFrame.PositionModeW := False;
+  MessageMirrorFrame.HitTestDisabled := True;
+  MessageMirrorFrame.MouseBlocking := False;
+  MessageMirrorFrame.SetDepth(-100);
+  FrameColor := CurrentPixelFormat.PackRgbBytes(110, 145, 178);
+  FillColor := CurrentPixelFormat.PackRgbBytes(16, 25, 37);
+  MessageMirrorFrame.SetColor(FrameColor);
+  MessageMirrorFrame.SetFillColor(FillColor);
+  MessageMirrorFrame.SetKind(fkRect);
+  MessageMirrorFrame.SetFill(True);
+  MessageMirrorFrame.SetPosition(Classes.Point(0, 0));
+  MessageMirrorFrame.SetSize(PanelSize);
+
+  TextColor := CurrentPixelFormat.PackRgbBytes(225, 235, 245);
+  MessageMirrorTitle := TLabelGI.Create(MessageMirrorPanel);
+  MessageMirrorTitle.PositionModeW := False;
+  MessageMirrorTitle.SetDepth(100);
+  MessageMirrorTitle.SetFontName(NormalFontName);
+  MessageMirrorTitle.SetText('Сообщения');
+  MessageMirrorTitle.SetTextColor(TextColor);
+  MessageMirrorTitle.SetTextAlignX(taxLeft);
+  MessageMirrorTitle.SetTextAlignY(tayCenter);
+
+  MessageMirrorScaleDownButton := TGraphButtonGI.Create(MessageMirrorPanel);
+  MessageMirrorScaleDownButton.PositionModeW := False;
+  MessageMirrorScaleDownButton.SetDepth(200);
+  MessageMirrorScaleDownButton.HitKind := gbhRect;
+  MessageMirrorScaleDownButton.SetCaption('-');
+  MessageMirrorScaleDownButton.SetCaptionFontName(BigFontName);
+  MessageMirrorScaleDownButton.SetCaptionColor(TextColor);
+  MessageMirrorScaleDownButton.UpCallback := MessageMirrorScaleDownClicked;
+
+  MessageMirrorScaleLabel := TLabelGI.Create(MessageMirrorPanel);
+  MessageMirrorScaleLabel.PositionModeW := False;
+  MessageMirrorScaleLabel.SetDepth(200);
+  MessageMirrorScaleLabel.SetFontName(NormalFontName);
+  MessageMirrorScaleLabel.SetTextColor(TextColor);
+  MessageMirrorScaleLabel.SetTextAlignX(taxCenter);
+  MessageMirrorScaleLabel.SetTextAlignY(tayCenter);
+
+  MessageMirrorScaleUpButton := TGraphButtonGI.Create(MessageMirrorPanel);
+  MessageMirrorScaleUpButton.PositionModeW := False;
+  MessageMirrorScaleUpButton.SetDepth(200);
+  MessageMirrorScaleUpButton.HitKind := gbhRect;
+  MessageMirrorScaleUpButton.SetCaption('+');
+  MessageMirrorScaleUpButton.SetCaptionFontName(BigFontName);
+  MessageMirrorScaleUpButton.SetCaptionColor(TextColor);
+  MessageMirrorScaleUpButton.UpCallback := MessageMirrorScaleUpClicked;
+
   MessageMirrorPanel.SetActive(False);
 end;
 
@@ -1155,13 +1232,21 @@ var
 begin
   if MessageMirrorPanel = nil then
     Exit;
+
+  if MessageMirrorIconSpacer <> nil then
+  begin
+    MessageMirrorIconSpacer.Free;
+    MessageMirrorIconSpacer := nil;
+  end;
+
   Child := MessageMirrorPanel.FirstChild;
   while Child <> nil do
   begin
     NextChild := Child.NextSibling;
-    // TPanelScrollBarGI owns two internal scrollbar controls. Only remove
-    // the mirror buttons; never destroy those controls with FreeOwnedChildren.
-    if Child is TGraphButtonGI then
+    // Keep the frame, title and scale controls; remove only generated icons.
+    if (Child is TGraphButtonGI)
+        and (Child <> MessageMirrorScaleDownButton)
+        and (Child <> MessageMirrorScaleUpButton) then
       Child.Free;
     Child := NextChild;
   end;
@@ -1169,12 +1254,58 @@ begin
   MessageMirrorPanel.SetActive(False);
 end;
 
+procedure TfPanelMain.MessageMirrorScaleDownClicked(Sender: TObjectGI);
+begin
+  if MessageMirrorScalePercent > 100 then
+  begin
+    Dec(MessageMirrorScalePercent, 25);
+    RebuildMessageMirror(False);
+  end;
+end;
+
+procedure TfPanelMain.MessageMirrorScaleUpClicked(Sender: TObjectGI);
+begin
+  if MessageMirrorScalePercent < 250 then
+  begin
+    Inc(MessageMirrorScalePercent, 25);
+    RebuildMessageMirror(False);
+  end;
+end;
+
+procedure TfPanelMain.UpdateMessageMirrorPosition;
+begin
+  if MessageMirrorPanel <> nil then
+    MessageMirrorPanel.SetPosition(
+        Classes.Point(
+            MessagePanel.LocalPosition.X,
+            Max(0, MessagePanel.LocalPosition.Y - MessageMirrorPanel.ClientSize.Y - 8)
+        )
+    );
+end;
+
 procedure TfPanelMain.RebuildMessageMirror(SkipLock: Boolean);
 var
   MessageEntry: TMessagePlayer;
   Button: TGraphButtonGI;
-  ImageSize, ButtonSize: TPoint;
-  X, Count, MirrorHeight, IconSize, Gap: Integer;
+  Child: TObjectGI;
+  ImageSize, ButtonSize, PanelSize: TPoint;
+  NormalPath, ActivePath, DownPath: WideString;
+  X, Count, MirrorHeight, MaxIconHeight, Gap, Padding, TitleHeight: Integer;
+  ScaleControlSize, ScaleLabelWidth, ControlsWidth, IconTop: Integer;
+  ScaleFactor: Single;
+
+  procedure PrepareScaledState(Image: TImageGI; const SourcePath: WideString; Size: TPoint);
+  begin
+    if Image = nil then
+      Exit;
+    // The standard SimpleImageGI "center" mode leaves the bitmap at native
+    // dimensions. Resample it into a GraphBuf so the visible pixels enlarge.
+    Image.SetImagePath('GraphBuf');
+    Image.SetSize(Size);
+    if Image.GraphBufControl <> nil then
+      Image.GraphBufControl.LoadScaledGiPath(SourcePath);
+  end;
+
 begin
   EnsureMessageMirrorPanel;
   if MessageMirrorPanel = nil then
@@ -1185,15 +1316,18 @@ begin
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
-    MirrorHeight := 46;
-    IconSize := 36;
-    Gap := 7;
-    X := 5;
+    ScaleFactor := MessageMirrorScalePercent / 100;
+    Padding := Max(6, Round(8 * ScaleFactor));
+    TitleHeight := Max(24, Round(20 * ScaleFactor));
+    Gap := Max(4, Round(6 * ScaleFactor));
+    ScaleControlSize := Max(22, Round(20 * ScaleFactor));
+    ScaleLabelWidth := Max(38, Round(40 * ScaleFactor));
+    ControlsWidth := ScaleControlSize * 2 + ScaleLabelWidth + Gap * 2;
+    X := Padding;
     Count := 0;
-    MessageMirrorPanel.SetPosition(
-        Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - MirrorHeight - 6))
-    );
-    MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, MirrorHeight));
+    MaxIconHeight := 0;
+
+    MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, 80));
     MessageMirrorPanel.SetActive(True);
     MessageEntry := FirstPersistentPlayerMessage;
     while MessageEntry <> nil do
@@ -1207,54 +1341,100 @@ begin
       Button.LeaveSound := 'Sound.ButtonInfoLeave';
       Button.ClickSound := 'Sound.ButtonInfoClick';
 
-      if (MessageEntry.Kind = pmRadio)
-          and (GetPlayer <> nil)
-          and ((Integer(MessageEntry.Targets[0].ShipId) = GetPlayer.Id)
-              or (Integer(MessageEntry.Targets[1].ShipId) = GetPlayer.Id)
-              or (Integer(MessageEntry.Targets[2].ShipId) = GetPlayer.Id)) then
-        MessageEntry.Kind := pmRadioPlayer;
-
-      Button.SetImageNormalPath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetNormalImageName);
-      Button.SetImageNormalActivePath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetActiveImageName);
-      Button.SetImageDownPath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetPressedImageName);
+      NormalPath := 'GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetNormalImageName;
+      ActivePath := 'GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetActiveImageName;
+      DownPath := 'GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetPressedImageName;
+      Button.SetImageNormalPath(NormalPath);
+      Button.SetImageNormalActivePath(ActivePath);
+      Button.SetImageDownPath(DownPath);
       Button.HitKind := gbhRect;
 
       ImageSize := Button.GetMaxStateImageSize;
       if (ImageSize.X <= 0) or (ImageSize.Y <= 0) then
         ImageSize := Classes.Point(22, 22);
-      if ImageSize.X >= ImageSize.Y then
-        ButtonSize := Classes.Point(IconSize, Max(1, Round(ImageSize.Y * IconSize / ImageSize.X)))
-      else
-        ButtonSize := Classes.Point(Max(1, Round(ImageSize.X * IconSize / ImageSize.Y)), IconSize);
-      if Button.ImageNormal <> nil then
-        Button.ImageNormal.SetSize(ButtonSize);
-      if Button.ImageNormalActive <> nil then
-        Button.ImageNormalActive.SetSize(ButtonSize);
-      if Button.ImageDown <> nil then
-        Button.ImageDown.SetSize(ButtonSize);
+      ButtonSize := Classes.Point(
+          Max(1, Round(ImageSize.X * ScaleFactor)),
+          Max(1, Round(ImageSize.Y * ScaleFactor))
+      );
+
+      PrepareScaledState(Button.ImageNormal, NormalPath, ButtonSize);
+      PrepareScaledState(Button.ImageNormalActive, ActivePath, ButtonSize);
+      PrepareScaledState(Button.ImageDown, DownPath, ButtonSize);
+
       Button.SetSize(ButtonSize);
-      Button.SetPosition(Classes.Point(X, (MirrorHeight - ButtonSize.Y) div 2));
       Button.PositionModeW := True;
+      Button.SetPosition(Classes.Point(X, 0));
       Button.UpdateStateImagePlacement;
       Button.UpdateStateVisuals;
 
       X := X + ButtonSize.X + Gap;
+      if ButtonSize.Y > MaxIconHeight then
+        MaxIconHeight := ButtonSize.Y;
       Inc(Count);
       MessageEntry := MessageEntry.Next;
     end;
 
-    if Count > 0 then
+    MirrorHeight := Padding + TitleHeight + MaxIconHeight + Padding;
+    if Count = 0 then
+      MirrorHeight := Padding + TitleHeight + Padding;
+    PanelSize := Classes.Point(MessagePanel.ClientSize.X, MirrorHeight);
+    MessageMirrorPanel.SetSize(PanelSize);
+    MessageMirrorPanel.SetPosition(
+        Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanel.LocalPosition.Y - MirrorHeight - 8))
+    );
+
+    MessageMirrorFrame.SetPosition(Classes.Point(0, 0));
+    MessageMirrorFrame.SetSize(PanelSize);
+
+    MessageMirrorTitle.SetPosition(Classes.Point(Padding, 0));
+    MessageMirrorTitle.SetSize(
+        Classes.Point(Max(1, PanelSize.X - ControlsWidth - Padding * 2), TitleHeight)
+    );
+
+    MessageMirrorScaleDownButton.SetSize(Classes.Point(ScaleControlSize, TitleHeight));
+    MessageMirrorScaleDownButton.SetPosition(Classes.Point(PanelSize.X - ControlsWidth, 0));
+    MessageMirrorScaleLabel.SetText(IntToWideString(MessageMirrorScalePercent) + '%');
+    MessageMirrorScaleLabel.SetPosition(
+        Classes.Point(PanelSize.X - ControlsWidth + ScaleControlSize + Gap, 0)
+    );
+    MessageMirrorScaleLabel.SetSize(Classes.Point(ScaleLabelWidth, TitleHeight));
+    MessageMirrorScaleUpButton.SetSize(Classes.Point(ScaleControlSize, TitleHeight));
+    MessageMirrorScaleUpButton.SetPosition(Classes.Point(PanelSize.X - ScaleControlSize, 0));
+
+    IconTop := TitleHeight + Padding div 2;
+    Child := MessageMirrorPanel.FirstChild;
+    while Child <> nil do
     begin
-      MessageMirrorPanel.UpdateScrollRanges;
-      MessageMirrorPanel.SetScrollOffset(Classes.Point(0, 0));
-      MessageMirrorPanel.SetActive(True);
-      LogGameMessage(gllInfo, 'ui', 'LargeMessageMirror displayed icons: ' + IntToWideString(Count));
-    end
-    else
-    begin
-      MessageMirrorPanel.SetActive(False);
-      LogGameMessage(gllInfo, 'ui', 'LargeMessageMirror enabled, but there are no persistent messages to display');
+      if (Child is TGraphButtonGI)
+          and (Child <> MessageMirrorScaleDownButton)
+          and (Child <> MessageMirrorScaleUpButton) then
+        Child.SetPosition(
+            Classes.Point(
+                Child.LocalPosition.X,
+                IconTop + (MaxIconHeight - Child.ClientSize.Y) div 2
+            )
+        );
+      Child := Child.NextSibling;
     end;
+
+    // Keep fixed scale controls clear of the final icon at the end of a swipe.
+    MessageMirrorIconSpacer := TObjectGI.Create(MessageMirrorPanel);
+    MessageMirrorIconSpacer.PositionModeW := True;
+    MessageMirrorIconSpacer.HitTestDisabled := True;
+    MessageMirrorIconSpacer.MouseBlocking := False;
+    MessageMirrorIconSpacer.SetPosition(Classes.Point(X, 0));
+    MessageMirrorIconSpacer.SetSize(Classes.Point(ControlsWidth + Padding, 1));
+
+    MessageMirrorPanel.UpdateScrollRanges;
+    MessageMirrorPanel.SetScrollOffset(Classes.Point(0, 0));
+    MessageMirrorPanel.SetActive(Count > 0);
+
+    LogGameMessage(
+        gllInfo,
+        'ui',
+        'LargeMessageMirror: icons=' + IntToWideString(Count)
+            + ', scale=' + IntToWideString(MessageMirrorScalePercent) + '%'
+    );
   finally
     if not SkipLock then
       PersistentPlayerMessageLock.Leave;
@@ -1519,6 +1699,7 @@ begin
     else
       MessagePanel.SetPosition(Classes.Point(MessagePanel.LocalPosition.X, MessagePanel.LocalPosition.Y + MessageSlideDirection));
   end;
+  UpdateMessageMirrorPosition;
 end;
 
 procedure TfPanelMain.MessageClicked(Sender: TObjectGI);
