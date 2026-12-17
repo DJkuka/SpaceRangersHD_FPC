@@ -1,0 +1,262 @@
+unit GI_RotateImageGAI;
+
+{$I GameOptions.inc}
+
+interface
+
+uses
+  Classes,
+  EC_BlockPar,
+  EC_CacheGAI,
+  GI_MessageLoop,
+  Types,
+  GameGraphics,
+  GR_DX;
+
+type
+
+  TRotateImageGaiGI = class;
+
+  TRotateImageGaiGI = class(TObjectGI)
+    ImageCache: TCGaiControlEC;
+    Angle: Byte;
+    Alpha: Byte;
+    ImageDirty: Boolean;
+    RenderedFrameIndex: Integer;
+    FrameIndex: Integer;
+    FrameCount: Integer;
+    FrameIndexTable: PInteger;
+    FrameDelayTable: PInteger;
+    AnimationIndex: Integer;
+    ImageSize: TPoint;
+    FrameTexture: IGameImage;
+    procedure Clear; override;
+    procedure QueueImageLoad(PendingLoads: TList); override;
+    procedure LoadFromConfigPath(const Path: WideString); override;
+    procedure Draw(ClipRect: TRect); override;
+    procedure LoadFromBlock(Block: TBlockParEC); override;
+    procedure UpdateAutoGeometry; override;
+    constructor Create(Owner: TObjectGI);
+    destructor Destroy; override;
+    procedure SetAngle(Value: Byte);
+    procedure SetAlpha(Value: Byte);
+    procedure SetImage(Path: WideString; ImageSize: TPoint; Pivot: TPoint);
+    procedure SetFrame(Value: Integer);
+    procedure ClearFrameSequence;
+    function GetFrameSourceIndex(Index: Integer): Integer;
+    procedure LoadImageProperties(Block: TBlockParEC);
+  end;
+
+implementation
+
+uses
+  GlobalsV,
+  EC_Struct,
+  SysUtils,
+  Math,
+  EC_Cache,
+  EC_Mem,
+  GI_GAI,
+  GI_Main,
+  GR_Main,
+  aMyFunction;
+
+constructor TRotateImageGaiGI.Create(Owner: TObjectGI);
+begin
+  inherited Create(Owner);
+  ImageCache := TCGaiControlEC.Create;
+  Angle := 0;
+  Alpha := 255;
+  ImageDirty := True;
+  AnimationIndex := -1;
+  FrameTexture := nil;
+end;
+
+destructor TRotateImageGaiGI.Destroy;
+begin
+  ImageCache.Free;
+  ImageCache := nil;
+  FrameTexture := nil;
+  ClearFrameSequence;
+  inherited Destroy;
+end;
+
+procedure TRotateImageGaiGI.Clear;
+begin
+  RenderedFrameIndex := 0;
+  FrameIndex := 0;
+  ImageDirty := True;
+  Angle := 0;
+  Alpha := 255;
+  inherited Clear;
+end;
+
+procedure TRotateImageGaiGI.SetAngle(Value: Byte);
+begin
+  if Value <> Angle then
+  begin
+    Angle := Value;
+    Invalidate;
+  end;
+end;
+
+procedure TRotateImageGaiGI.SetAlpha(Value: Byte);
+begin
+  if Value <> Alpha then
+  begin
+    Alpha := Value;
+    Invalidate;
+  end;
+end;
+
+procedure TRotateImageGaiGI.SetImage(Path: WideString; ImageSize, Pivot: TPoint);
+var
+  Radius: Double;
+begin
+  RenderedFrameIndex := 0;
+  ImageCache.SetCacheKey(Path);
+  Self.ImageSize := ImageSize;
+  Radius := SquaredDistanceToPoint(Pivot, 0, 0);
+  Radius := Max(Radius, SquaredDistanceToPoint(Pivot, ImageSize.X, ImageSize.Y));
+  Radius := Max(Radius, SquaredDistanceToPoint(Pivot, ImageSize.X, 0));
+  Radius := Max(Radius, SquaredDistanceToPoint(Pivot, 0, ImageSize.Y));
+  Radius := Floor(Sqrt(Radius) * 2.0 + 2.0);
+  SetSize(Classes.Point(Trunc(Radius), Trunc(Radius)));
+  SetOrigin(Classes.Point(ClientSize.X div 2, ClientSize.Y div 2));
+  ImageDirty := True;
+  Invalidate;
+end;
+
+procedure TRotateImageGaiGI.SetFrame(Value: Integer);
+begin
+  if Value <> FrameIndex then
+  begin
+    FrameIndex := Value;
+    Invalidate;
+  end;
+end;
+
+procedure TRotateImageGaiGI.ClearFrameSequence;
+begin
+  if FrameIndexTable <> nil then
+  begin
+    FreeFromHeapEC(GaiFrameHeap, FrameIndexTable);
+    FrameIndexTable := nil;
+  end;
+  if FrameDelayTable <> nil then
+  begin
+    FreeFromHeapEC(GaiFrameHeap, FrameDelayTable);
+    FrameDelayTable := nil;
+  end;
+  ImageDirty := True;
+  FrameCount := 0;
+end;
+
+function TRotateImageGaiGI.GetFrameSourceIndex(Index: Integer): Integer;
+begin
+  Result := ReadIntegerEC(AddPointerOffset(FrameIndexTable, Index * SizeOf(Integer)));
+end;
+
+procedure TRotateImageGaiGI.LoadFromConfigPath(const Path: WideString);
+begin
+  inherited LoadFromConfigPath(Path);
+  LoadImageProperties(UiStyleConfig.GetBlockByPath(Path));
+end;
+
+procedure TRotateImageGaiGI.LoadFromBlock(Block: TBlockParEC);
+begin
+  Angle := 0;
+  Alpha := 255;
+  inherited LoadFromBlock(Block);
+  LoadImageProperties(Block);
+  ImageDirty := True;
+end;
+
+procedure TRotateImageGaiGI.LoadImageProperties(Block: TBlockParEC);
+begin
+  if (Block.CountParams('Image') > 0) and (Block.CountParams('Size') > 0) and (Block.CountParams('Sme') > 0) then
+    SetImage(Block.GetParam('Image'), GetPointGI(Block.GetParam('Size')), GetPointGI(Block.GetParam('Sme')));
+  if Block.CountParams('Angle') > 0 then
+    SetAngle(StrToInt(Block.GetParam('Angle')));
+  if Block.CountParams('Trans') > 0 then
+    SetAlpha(StrToInt(Block.GetParam('Trans')));
+end;
+
+procedure TRotateImageGaiGI.UpdateAutoGeometry;
+var
+  Data: TCGaiEC;
+begin
+  if AnimationIndex >= 0 then
+  begin
+    ClearFrameSequence;
+    if (ImageCache <> nil) and (ImageCache.CacheKey <> '') then
+    begin
+      Data := AcquireCachedGai(ImageCache);
+      try
+        if (AnimationIndex < 0) or (Data.GetSequenceCount <= AnimationIndex) then
+          raise Exception.Create('TgaiGI.AfterLoad. Anim not found.');
+        FrameCount := Data.GetSequenceFrameCount(AnimationIndex);
+        FrameIndexTable := ReAllocFromHeapREC(GaiFrameHeap, FrameIndexTable, FrameCount * SizeOf(Integer));
+        FrameDelayTable := ReAllocFromHeapREC(GaiFrameHeap, FrameDelayTable, FrameCount * SizeOf(Integer));
+        Data.FillSequenceFrameIndexTable(AnimationIndex, FrameIndexTable, SizeOf(Integer));
+        Data.FillSequenceFrameDelayTable(AnimationIndex, FrameDelayTable, SizeOf(Integer));
+      finally
+        ImageCache.Release;
+      end;
+    end;
+  end;
+end;
+
+procedure TRotateImageGaiGI.Draw(ClipRect: TRect);
+var
+  Data: TCGaiEC;
+  Degrees, C, S, LeftX, RightX, TopY, BottomY, CenterX, CenterY: Single;
+  Color: Cardinal;
+  Vertices: array[0..3] of TScreenVertexGR;
+
+  function Corner(X, Y, U, V: Single): TScreenVertexGR;
+  begin
+    Result := ScreenVertex(X * C - Y * S + CenterX + HitTestBounds.Left, X * S + Y * C + CenterY + HitTestBounds.Top, Color, U, V);
+  end;
+
+begin
+  if (HitTestBounds.Right <= ClipRect.Left)
+      or (HitTestBounds.Left >= ClipRect.Right)
+      or (HitTestBounds.Bottom <= ClipRect.Top)
+      or (HitTestBounds.Top >= ClipRect.Bottom) then
+    Exit;
+  if ImageDirty or (FrameIndex <> RenderedFrameIndex) or (FrameTexture = nil) then
+  begin
+    Data := AcquireCachedGai(ImageCache);
+    try
+      FrameTexture := Data.GetOrCreateFrameSurface(GetFrameSourceIndex(FrameIndex));
+      RenderedFrameIndex := FrameIndex;
+      ImageDirty := False;
+    finally
+      ImageCache.Release;
+    end;
+  end;
+  Color := ColorWithAlpha(RgbWhite, Alpha);
+  LeftX := -ImageSize.X / 2;
+  TopY := -ImageSize.Y / 2;
+  RightX := ImageSize.X / 2;
+  BottomY := ImageSize.Y / 2;
+  CenterX := ClientSize.X / 2;
+  CenterY := ClientSize.Y / 2;
+  Degrees := Angle / 256 * 360;
+  C := Cos((GamePi / 180) * Degrees);
+  S := Sin((GamePi / 180) * Degrees);
+  Vertices[0] := Corner(LeftX, TopY, 0, 0);
+  Vertices[1] := Corner(RightX, TopY, 1, 0);
+  Vertices[2] := Corner(RightX, BottomY, 1, 1);
+  Vertices[3] := Corner(LeftX, BottomY, 0, 1);
+  if FrameTexture <> nil then
+    GameRenderer.Draw(gpQuad, Vertices, @ClipRect, FrameTexture);
+end;
+
+procedure TRotateImageGaiGI.QueueImageLoad(PendingLoads: TList);
+begin
+  ImageCache.QueueLoadIfMissing(PendingLoads);
+end;
+
+end.

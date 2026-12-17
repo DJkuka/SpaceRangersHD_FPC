@@ -1,0 +1,1219 @@
+unit TextQuest;
+
+{$I GameOptions.inc}
+
+interface
+
+uses
+  Classes,
+  EC_Buf,
+  EC_Struct,
+  EventClass,
+  LocationClass,
+  ParameterClass,
+  PathClass,
+  TextFieldClass,
+  TextQuestInterface;
+
+type
+
+  TTextQuest = class;
+
+  {$Z1}
+  TQuestRace = (qrMaloc = 0, qrPeleng = 1, qrHuman = 2, qrFeyan = 3, qrGaal = 4, qrUninhabited = 6);
+
+  TQuestRaceSet = set of TQuestRace;
+
+  {$Z1}
+  TQuestPlayerCareer = (qpcTrader = 0, qpcPirate = 1, qpcWarrior = 2);
+
+  TQuestPlayerCareerSet = set of TQuestPlayerCareer;
+
+  TTextQuest = class(TObjectEx)
+    Locations: TList;
+    Paths: TList;
+    FormatVersion: Integer;
+    MajorVersion: Integer;
+    MinorVersion: Integer;
+    ChangeLogText: TTextField;
+    EditorScreenWidth: Integer;
+    EditorScreenHeight: Integer;
+    EditorGridWidth: Integer;
+    EditorGridHeight: Integer;
+    Difficulty: Integer;
+    CompleteOnFinish: Boolean;
+    IssuerRaces: TQuestRaceSet;
+    TargetRaces: TQuestRaceSet;
+    PlayerCareers: TQuestPlayerCareerSet;
+    PlayerRaces: TQuestRaceSet;
+    SuccessRelationDelta: Integer;
+    DefaultTraversalLimit: Integer;
+    QuestDescriptionText: TTextField;
+    QuestSuccessGovMessageText: TTextField;
+    ToStarText: TTextField;
+    ToPlanetText: TTextField;
+    DateText: TTextField;
+    MoneyText: TTextField;
+    FromPlanetText: TTextField;
+    FromStarText: TTextField;
+    RangerText: TTextField;
+    PlayerInterface: TTextQuestInterface;
+    TextShown: Boolean;
+    DisplayedEvent: TEvent;
+    OutcomeEvent: TEvent;
+    Outcome: TQuestOutcome;
+    Parameters: TList;
+    LastEventSource: WideString;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Reset;
+    function GetLocationCount: Integer;
+    function GetPathCount: Integer;
+    function GetLocation(Index: Integer): TLocation;
+    function GetPath(Index: Integer): TPath;
+    function GetParameterCount: Integer;
+    function GetParameter(Index: Integer): TParameter;
+    procedure LoadFromReader(Reader: TBufEC; HeaderOnly: Boolean);
+    procedure ResetEventIndices;
+    function FindLocationIndex(LocationId: Integer): Integer;
+    function FindPathIndex(PathId: Integer): Integer;
+    procedure BuildLegacySequences;
+    procedure FreeLegacySequences;
+    procedure InferLegacyVisitLimits;
+    function ExpandText(Text: WideString; Colorize: Boolean): WideString;
+    function CheckCriticalParameters: Boolean;
+    procedure Start(Money: Integer; PreserveExternalParameters: Boolean);
+    procedure EnterLocation(LocationId: Integer);
+    procedure FollowPath(PathId: Integer);
+    procedure ShowEvent(Event: TEvent);
+    procedure ShowOutcome;
+    procedure ShowParameters;
+  end;
+
+implementation
+
+uses
+  GameWindow,
+  CPDiapClass,
+  CalcParseClass,
+  EC_Str,
+  MessageText,
+  SequenceClass;
+
+constructor TTextQuest.Create;
+begin
+  PlayerInterface := nil;
+  TextShown := False;
+  OutcomeEvent := TEvent.Create;
+  Outcome := qoNone;
+  DisplayedEvent := nil;
+  MajorVersion := 1;
+  MinorVersion := 0;
+  ChangeLogText := TTextField.Create;
+  QuestSuccessGovMessageText := TTextField.Create;
+  QuestDescriptionText := TTextField.Create;
+  ToStarText := TTextField.Create;
+  ToPlanetText := TTextField.Create;
+  DateText := TTextField.Create;
+  MoneyText := TTextField.Create;
+  FromPlanetText := TTextField.Create;
+  FromStarText := TTextField.Create;
+  RangerText := TTextField.Create;
+  Locations := TList.Create;
+  Paths := TList.Create;
+  Parameters := TList.Create;
+  Reset;
+  Parameters.Add(TParameter.Create(1));
+end;
+
+destructor TTextQuest.Destroy;
+begin
+  Reset;
+  if ChangeLogText <> nil then
+  begin
+    ChangeLogText.Free;
+    ChangeLogText := nil;
+  end;
+  if QuestSuccessGovMessageText <> nil then
+  begin
+    QuestSuccessGovMessageText.Free;
+    QuestSuccessGovMessageText := nil;
+  end;
+  if QuestDescriptionText <> nil then
+  begin
+    QuestDescriptionText.Free;
+    QuestDescriptionText := nil;
+  end;
+  if OutcomeEvent <> nil then
+  begin
+    OutcomeEvent.Free;
+    OutcomeEvent := nil;
+  end;
+  if ToStarText <> nil then
+  begin
+    ToStarText.Free;
+    ToStarText := nil;
+  end;
+  if ToPlanetText <> nil then
+  begin
+    ToPlanetText.Free;
+    ToPlanetText := nil;
+  end;
+  if DateText <> nil then
+  begin
+    DateText.Free;
+    DateText := nil;
+  end;
+  if MoneyText <> nil then
+  begin
+    MoneyText.Free;
+    MoneyText := nil;
+  end;
+  if FromPlanetText <> nil then
+  begin
+    FromPlanetText.Free;
+    FromPlanetText := nil;
+  end;
+  if FromStarText <> nil then
+  begin
+    FromStarText.Free;
+    FromStarText := nil;
+  end;
+  if RangerText <> nil then
+  begin
+    RangerText.Free;
+    RangerText := nil;
+  end;
+  Locations.Free;
+  Locations := nil;
+  Paths.Free;
+  Paths := nil;
+  Parameters.Free;
+  Parameters := nil;
+  inherited Destroy;
+end;
+
+procedure TTextQuest.Reset;
+var
+  i: Integer;
+begin
+  FormatVersion := 1111111127;
+  MajorVersion := 1;
+  MinorVersion := 0;
+  ChangeLogText.ClearText;
+  CompleteOnFinish := True;
+  IssuerRaces := [qrMaloc..qrGaal];
+  TargetRaces := [qrUninhabited];
+  PlayerRaces := [qrMaloc..qrGaal];
+  PlayerCareers := [qpcTrader..qpcWarrior];
+  EditorScreenWidth := 0;
+  EditorScreenHeight := 0;
+  DefaultTraversalLimit := 0;
+  Difficulty := 50;
+  SuccessRelationDelta := 0;
+  EditorGridWidth := 10;
+  EditorGridHeight := 8;
+  QuestSuccessGovMessageText.Text := MessageText.QuestMessages.GetText('GameContent.QuestSuccessGovMessage');
+  QuestDescriptionText.Text := MessageText.QuestMessages.GetText('GameContent.QuestDecription');
+  ToStarText.Text := MessageText.QuestMessages.GetText('GameContent.RToStar');
+  ToPlanetText.Text := MessageText.QuestMessages.GetText('GameContent.RToPlanet');
+  DateText.Text := MessageText.QuestMessages.GetText('GameContent.RDate');
+  MoneyText.Text := MessageText.QuestMessages.GetText('GameContent.RMoney');
+  FromPlanetText.Text := MessageText.QuestMessages.GetText('GameContent.RFromPLanet');
+  FromStarText.Text := MessageText.QuestMessages.GetText('GameContent.RFromStar');
+  RangerText.Text := MessageText.QuestMessages.GetText('GameContent.RRanger');
+  for i := GetLocationCount downto 1 do
+    GetLocation(i).Free;
+  Locations.Clear;
+  for i := GetPathCount downto 1 do
+    GetPath(i).Free;
+  Paths.Clear;
+  for i := GetParameterCount downto 1 do
+    GetParameter(i).Free;
+  Parameters.Clear;
+  OutcomeEvent.ClearTextFields;
+  Outcome := qoNone;
+  DisplayedEvent := nil;
+end;
+
+function TTextQuest.GetLocationCount: Integer;
+begin
+  Result := Locations.Count;
+end;
+
+function TTextQuest.GetPathCount: Integer;
+begin
+  Result := Paths.Count;
+end;
+
+function TTextQuest.GetLocation(Index: Integer): TLocation;
+begin
+  Result := TLocation(Locations[Index - 1]);
+end;
+
+function TTextQuest.GetPath(Index: Integer): TPath;
+begin
+  Result := TPath(Paths[Index - 1]);
+end;
+
+function TTextQuest.GetParameterCount: Integer;
+begin
+  Result := Parameters.Count;
+end;
+
+function TTextQuest.GetParameter(Index: Integer): TParameter;
+begin
+  Result := TParameter(Parameters[Index - 1]);
+end;
+
+procedure TTextQuest.LoadFromReader(Reader: TBufEC; HeaderOnly: Boolean);
+var
+  i, ParameterCount, LocationCount, PathCount: Integer;
+  TemporaryText: TTextField;
+begin
+  Reset;
+  FormatVersion := Reader.GetInt32;
+  if FormatVersion >= 1111111127 then
+  begin
+    MajorVersion := Reader.GetInt32;
+    MinorVersion := Reader.GetInt32;
+    ChangeLogText.LoadTextLinesFromReader(Reader);
+  end
+  else
+  begin
+    MajorVersion := 1;
+    MinorVersion := 0;
+    ChangeLogText.ClearText;
+  end;
+  i := 0;
+  if FormatVersion <= 1111111111 then
+  begin
+    i := FormatVersion;
+    FormatVersion := 1111111111;
+  end
+  else if FormatVersion < 1111111125 then
+    i := Reader.GetInt32;
+  if FormatVersion >= 1111111119 then
+    Reader.ReadBytes(@IssuerRaces, 1)
+  else
+    case i of
+      -1: IssuerRaces := [qrUninhabited];
+      0: IssuerRaces := [qrMaloc];
+      1: IssuerRaces := [qrPeleng];
+      2: IssuerRaces := [qrHuman];
+      3: IssuerRaces := [qrFeyan];
+      4: IssuerRaces := [qrGaal];
+    else
+      IssuerRaces := [];
+    end;
+  if FormatVersion >= 1111111112 then
+    CompleteOnFinish := Reader.GetBoolean;
+  if FormatVersion < 1111111125 then
+    i := Reader.GetInt32;
+  if FormatVersion >= 1111111119 then
+    Reader.ReadBytes(@TargetRaces, 1)
+  else
+    case i of
+      -1: TargetRaces := [qrUninhabited];
+      0: TargetRaces := [qrMaloc];
+      1: TargetRaces := [qrPeleng];
+      2: TargetRaces := [qrHuman];
+      3: TargetRaces := [qrFeyan];
+      4: TargetRaces := [qrGaal];
+    else
+      TargetRaces := [];
+    end;
+  if FormatVersion < 1111111125 then
+    i := Reader.GetInt32;
+  if FormatVersion >= 1111111120 then
+    Reader.ReadBytes(@PlayerCareers, 1)
+  else
+    case i of
+      -1: PlayerCareers := [qpcTrader..qpcWarrior];
+      0: PlayerCareers := [qpcTrader];
+      1: PlayerCareers := [qpcPirate];
+      2: PlayerCareers := [qpcWarrior];
+    else
+      PlayerCareers := [];
+    end;
+  if FormatVersion < 1111111125 then
+    i := Reader.GetInt32;
+  if FormatVersion >= 1111111120 then
+    Reader.ReadBytes(@PlayerRaces, 1)
+  else
+    case i of
+      -1: PlayerRaces := [qrMaloc..qrGaal];
+      0: PlayerRaces := [qrMaloc];
+      1: PlayerRaces := [qrPeleng];
+      2: PlayerRaces := [qrHuman];
+      3: PlayerRaces := [qrFeyan];
+      4: PlayerRaces := [qrGaal];
+    else
+      PlayerRaces := [];
+    end;
+  SuccessRelationDelta := Reader.GetInt32;
+  EditorScreenWidth := Reader.GetInt32;
+  EditorScreenHeight := Reader.GetInt32;
+  EditorGridWidth := Reader.GetInt32;
+  EditorGridHeight := Reader.GetInt32;
+  if FormatVersion < 1111111125 then
+    Reader.GetInt32;
+  if FormatVersion >= 1111111120 then
+    DefaultTraversalLimit := Reader.GetInt32;
+  if FormatVersion >= 1111111121 then
+    Difficulty := Reader.GetInt32;
+  if FormatVersion >= 1111111125 then
+    ParameterCount := Reader.GetInt32
+  else if FormatVersion >= 1111111124 then
+    ParameterCount := 96
+  else if FormatVersion >= 1111111123 then
+    ParameterCount := 48
+  else if FormatVersion >= 1111111121 then
+    ParameterCount := 24
+  else if FormatVersion >= 1111111119 then
+    ParameterCount := 24
+  else if FormatVersion >= 1111111118 then
+    ParameterCount := 12
+  else if FormatVersion >= 1111111115 then
+    ParameterCount := 12
+  else if FormatVersion >= 1111111113 then
+    ParameterCount := 9
+  else
+    ParameterCount := 9;
+  for i := 1 to ParameterCount do
+    Parameters.Add(TParameter.Create(i));
+  if FormatVersion >= 1111111125 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadFromReader(Reader)
+  else if FormatVersion >= 1111111124 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV4FromReader(Reader)
+  else if FormatVersion >= 1111111123 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV4FromReader(Reader)
+  else if FormatVersion >= 1111111121 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV4FromReader(Reader)
+  else if FormatVersion >= 1111111119 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV3FromReader(Reader)
+  else if FormatVersion >= 1111111118 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV2FromReader(Reader)
+  else if FormatVersion >= 1111111115 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV1FromReader(Reader)
+  else if FormatVersion >= 1111111113 then
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV1FromReader(Reader)
+  else
+    for i := 1 to ParameterCount do
+      GetParameter(i).LoadLegacyV0FromReader(Reader);
+  Parameters.Add(TParameter.Create(ParameterCount + 1));
+  ToStarText.LoadTextLinesFromReader(Reader);
+  if FormatVersion < 1111111125 then
+  begin
+    TemporaryText := TTextField.Create;
+    TemporaryText.LoadTextLinesFromReader(Reader);
+    TemporaryText.ClearText;
+    TemporaryText.LoadTextLinesFromReader(Reader);
+    TemporaryText.Free;
+  end;
+  ToPlanetText.LoadTextLinesFromReader(Reader);
+  DateText.LoadTextLinesFromReader(Reader);
+  MoneyText.LoadTextLinesFromReader(Reader);
+  FromPlanetText.LoadTextLinesFromReader(Reader);
+  FromStarText.LoadTextLinesFromReader(Reader);
+  RangerText.LoadTextLinesFromReader(Reader);
+  LocationCount := Reader.GetInt32;
+  PathCount := Reader.GetInt32;
+  QuestSuccessGovMessageText.LoadTextLinesFromReader(Reader);
+  QuestDescriptionText.LoadTextLinesFromReader(Reader);
+  if not HeaderOnly then
+  begin
+    if FormatVersion < 1111111125 then
+    begin
+      TemporaryText := TTextField.Create;
+      TemporaryText.LoadTextLinesFromReader(Reader);
+      TemporaryText.Free;
+    end;
+    for i := 1 to PathCount do
+      Paths.Add(TPath.Create);
+    for i := 1 to LocationCount do
+      Locations.Add(TLocation.Create);
+    if FormatVersion >= 1111111126 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadFromReader(Reader)
+    else if FormatVersion >= 1111111125 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV8FromReader(Reader)
+    else if FormatVersion >= 1111111124 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV7FromReader(Reader)
+    else if FormatVersion >= 1111111123 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV6FromReader(Reader)
+    else if FormatVersion >= 1111111121 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV5FromReader(Reader)
+    else if FormatVersion >= 1111111119 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV4FromReader(Reader)
+    else if FormatVersion >= 1111111117 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV3FromReader(Reader)
+    else if FormatVersion >= 1111111116 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV2FromReader(Reader)
+    else if FormatVersion >= 1111111115 then
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV1FromReader(Reader)
+    else
+      for i := 1 to GetLocationCount do
+        GetLocation(i).LoadLegacyV0FromReader(Reader);
+    if FormatVersion >= 1111111125 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadFromReader(Reader, Parameters)
+    else if FormatVersion >= 1111111124 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV9FromReader(Reader)
+    else if FormatVersion >= 1111111123 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV8FromReader(Reader)
+    else if FormatVersion >= 1111111122 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV7FromReader(Reader)
+    else if FormatVersion >= 1111111119 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV6FromReader(Reader)
+    else if FormatVersion >= 1111111117 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV5FromReader(Reader)
+    else if FormatVersion >= 1111111116 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV4FromReader(Reader)
+    else if FormatVersion >= 1111111115 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV3FromReader(Reader)
+    else if FormatVersion >= 1111111114 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV2FromReader(Reader)
+    else if FormatVersion >= 1111111112 then
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV1FromReader(Reader)
+    else
+      for i := 1 to GetPathCount do
+        GetPath(i).LoadLegacyV0FromReader(Reader);
+    for i := 1 to GetPathCount do
+      GetPath(i).PruneParameterChanges(Parameters);
+    for i := 1 to GetLocationCount do
+      GetLocation(i).PruneParameterChanges(Parameters);
+    if FormatVersion < 1111111126 then
+    begin
+      BuildLegacySequences;
+      InferLegacyVisitLimits;
+      FreeLegacySequences;
+    end;
+  end;
+end;
+
+procedure TTextQuest.ResetEventIndices;
+var
+  i: Integer;
+begin
+  for i := 1 to GetLocationCount do
+    GetLocation(i).NextEventIndex := 1;
+end;
+
+function TTextQuest.FindLocationIndex(LocationId: Integer): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := 1 to GetLocationCount do
+    if GetLocation(i).Id = LocationId then
+      Result := i;
+  if Result = 0 then
+    ShowGameDialog(AnsiString('Cannot find Location with Location Number ' + IntToWideString(LocationId)));
+end;
+
+function TTextQuest.FindPathIndex(PathId: Integer): Integer;
+var
+  i: Integer;
+begin
+  Result := 0;
+  for i := 1 to GetPathCount do
+    if GetPath(i).Id = PathId then
+      Result := i;
+  if Result = 0 then
+    ShowGameDialog('Cannot find Path by Path Number - error');
+end;
+
+procedure TTextQuest.BuildLegacySequences;
+var
+  Sequence: TSequence;
+  i, IncomingCount, OutgoingCount: Integer;
+  Location: TLocation;
+  IncomingPath, OutgoingPath: TPath;
+
+  procedure CountLegacySequenceConnections(
+      Location:
+          TLocation; { Returns zero counts for start, success, failure, or already grouped locations. Callee pops 8 bytes; caller pops ParentFrame. }
+      var IncomingCount, OutgoingCount: Integer;
+      var IncomingPath, OutgoingPath: TPath
+  );
+  var
+    i: Integer;
+    Path: TPath;
+  begin
+    IncomingCount := 0;
+    OutgoingCount := 0;
+    IncomingPath := nil;
+    OutgoingPath := nil;
+    if Location.IsStart then
+      Exit;
+    if Location.IsSuccess then
+      Exit;
+    if Location.IsFailure then
+      Exit;
+    if Location.Sequence <> nil then
+      Exit;
+    for i := 1 to GetPathCount do
+    begin
+      Path := GetPath(i);
+      if Path.ToLocationId = Location.Id then
+      begin
+        IncomingPath := Path;
+        Inc(IncomingCount);
+      end;
+      if Path.FromLocationId = Location.Id then
+      begin
+        OutgoingPath := Path;
+        Inc(OutgoingCount);
+      end;
+      if (IncomingCount > 1) and (OutgoingCount > 1) then
+        Exit;
+    end;
+  end;
+
+  procedure PrependLegacySequencePaths(Path: TPath);
+  var
+    IncomingCount, OutgoingCount: Integer;
+    Location: TLocation;
+    IncomingPath, OutgoingPath: TPath;
+  begin
+    Sequence.PrependPath(Path);
+    Location := GetLocation(FindLocationIndex(Path.FromLocationId));
+    CountLegacySequenceConnections(Location, IncomingCount, OutgoingCount, IncomingPath, OutgoingPath);
+    if OutgoingCount = 1 then
+    begin
+      Sequence.AddLocation(Location);
+      if IncomingCount = 1 then
+        PrependLegacySequencePaths(IncomingPath);
+    end;
+  end;
+
+  procedure AppendLegacySequencePaths(Path: TPath);
+  var
+    IncomingCount, OutgoingCount: Integer;
+    Location: TLocation;
+    IncomingPath, OutgoingPath: TPath;
+  begin
+    Sequence.AddPath(Path);
+    Location := GetLocation(FindLocationIndex(Path.ToLocationId));
+    CountLegacySequenceConnections(Location, IncomingCount, OutgoingCount, IncomingPath, OutgoingPath);
+    if IncomingCount = 1 then
+    begin
+      Sequence.AddLocation(Location);
+      if OutgoingCount = 1 then
+        AppendLegacySequencePaths(OutgoingPath);
+    end;
+  end;
+
+begin
+  for i := 1 to GetLocationCount do
+  begin
+    Location := GetLocation(i);
+    CountLegacySequenceConnections(Location, IncomingCount, OutgoingCount, IncomingPath, OutgoingPath);
+    if (IncomingCount = 1) or (OutgoingCount = 1) then
+    begin
+      Sequence := TSequence.Create;
+      Sequence.AddLocation(Location);
+      if IncomingCount = 1 then
+        PrependLegacySequencePaths(IncomingPath);
+      if OutgoingCount = 1 then
+        AppendLegacySequencePaths(OutgoingPath);
+      Sequence.RecomputeTraversalLimit;
+    end;
+  end;
+end;
+
+procedure TTextQuest.FreeLegacySequences;
+var
+  i: Integer;
+  Location: TLocation;
+begin
+  for i := 1 to GetLocationCount do
+  begin
+    Location := GetLocation(i);
+    if Location.Sequence <> nil then
+      Location.Sequence.Free;
+  end;
+end;
+
+procedure TTextQuest.InferLegacyVisitLimits;
+var
+  i, j, Limit: Integer;
+  Unlimited, HasIncoming: Boolean;
+  Location: TLocation;
+  Path: TPath;
+begin
+  for i := 1 to GetLocationCount do
+  begin
+    Location := GetLocation(i);
+    if not Location.IsSuccess and not Location.IsDeath then
+    begin
+      Limit := 0;
+      HasIncoming := False;
+      Unlimited := False;
+      for j := 1 to GetPathCount do
+      begin
+        Path := GetPath(j);
+        if Path.ToLocationId = Location.Id then
+          HasIncoming := True;
+        if Path.FromLocationId = Location.Id then
+        begin
+          if Path.TraversalLimit <= 0 then
+          begin
+            Unlimited := True;
+            Break;
+          end
+          else
+            Limit := Limit + Path.TraversalLimit;
+        end;
+      end;
+      if not Unlimited then
+        if HasIncoming then
+        begin
+          if Location.Sequence = nil then
+            Location.VisitLimit := Limit
+          else if (Location.VisitLimit = 0) or (Location.VisitLimit > Limit) then
+            Location.Sequence.SetTraversalLimit(Limit);
+        end;
+    end;
+  end;
+end;
+
+function TTextQuest.ExpandText(Text: WideString; Colorize: Boolean): WideString;
+var
+  i, Position, ContentStart, ContentLength, Depth, Count: Integer;
+  Output, ValueText, Fragment: WideString;
+  Calc: TCalcParse;
+  ColorEnd, ColorStart: WideString;
+begin
+  if not Colorize then
+  begin
+    ColorStart := '';
+    ColorEnd := '';
+  end
+  else
+  begin
+    ColorStart := '<clr>';
+    ColorEnd := '<clrEnd>';
+  end;
+  Calc := TCalcParse.Create;
+  Output := '';
+  i := 1;
+  Count := Length(Text);
+  while i <= Count do
+  begin
+    if Text[i] <> '{' then
+    begin
+      Output := Output + Text[i];
+      Inc(i);
+    end
+    else
+    begin
+      Inc(i);
+      ValueText := '';
+      while (i <= Count) and (Text[i] <> '}') do
+      begin
+        ValueText := ValueText + Text[i];
+        Inc(i);
+      end;
+      if ValueText <> '' then
+      begin
+        Calc.Reset;
+        Calc.Prepare(ValueText, 0);
+        if not Calc.HasError and not Calc.UsesDefaultParameter then
+        begin
+          Calc.Evaluate(Parameters);
+          if not Calc.HasError then
+            Output := Output + ColorStart + IntToWideString(Calc.ResultValue) + ColorEnd
+          else
+            Output := Output + '{' + ValueText;
+        end
+        else
+          Output := Output + '{' + ValueText;
+      end;
+      Inc(i);
+    end;
+  end;
+  Text := Output;
+  for i := 1 to GetParameterCount do
+  begin
+    Text := ReplaceAllWideString(Text, '[' + TrimWideString(GetParameter(i).NameText.Text) + ']', '[p' + IntToWideString(i) + ']');
+    Text := ReplaceAllWideString(Text, '[' + TrimWideString(GetParameter(i).NameText.Text) + ':', '[d' + IntToWideString(i) + ':');
+  end;
+  for i := 1 to GetParameterCount do
+  begin
+    Position := System.Pos('[d' + IntToWideString(i) + ':', Text);
+    while Position > 0 do
+    begin
+      ContentStart := Position + 3 + Length(IntToWideString(i));
+      ContentLength := 0;
+      Depth := 1;
+      while ContentStart + ContentLength < Length(Text) do
+      begin
+        if Text[ContentStart + ContentLength] = ']' then
+          Dec(Depth);
+        if Text[ContentStart + ContentLength] = '[' then
+          Inc(Depth);
+        if Depth = 0 then
+          Break;
+        Inc(ContentLength);
+      end;
+      if ContentStart >= Length(Text) then
+        Break;
+      ValueText := ColorStart + 'err' + ColorEnd;
+      Fragment := Copy(Text, ContentStart, ContentLength + 1);
+      if Fragment <> '' then
+      begin
+        Calc.Reset;
+        Calc.Prepare(Fragment, 1);
+        if not Calc.HasError then
+          if not Calc.UsesDefaultParameter then
+          begin
+            Calc.Evaluate(Parameters);
+            if not Calc.HasError then
+            begin
+              ValueText := GetParameter(i).GetValueText(Calc.ResultValue);
+              ValueText := ReplaceAllWideString(ValueText, '<>', IntToWideString(Calc.ResultValue));
+              ValueText := ExpandText(ValueText, True);
+            end;
+          end;
+      end;
+      Fragment := Copy(Text, Position, ContentStart - Position + ContentLength + 1);
+      Text := ReplaceAllWideString(Text, Fragment, ColorStart + ValueText + ColorEnd);
+      Position := System.Pos('[d' + IntToWideString(i) + ':', Text);
+    end;
+  end;
+  for i := 1 to GetParameterCount do
+  begin
+    Text := ReplaceAllWideString(Text, '[p' + IntToWideString(i) + ']', ColorStart + IntToWideString(GetParameter(i).Value) + ColorEnd);
+    if System.Pos('[d' + IntToWideString(i) + ']', Text) > 0 then
+    begin
+      ValueText := GetParameter(i).GetValueText(GetParameter(i).Value);
+      ValueText := ReplaceAllWideString(ValueText, '<>', IntToWideString(GetParameter(i).Value));
+      ValueText := ExpandText(ValueText, True);
+      Text := ReplaceAllWideString(Text, '[d' + IntToWideString(i) + ']', ColorStart + ValueText + ColorEnd);
+    end;
+  end;
+  Calc.Free;
+  Result := Text;
+end;
+
+function TTextQuest.CheckCriticalParameters: Boolean;
+var
+  i, Selected: Integer;
+  Parameter: TParameter;
+  Event: TEvent;
+  Outcomes: array[1..3] of Integer;
+begin
+  Result := False;
+  for i := 1 to 3 do
+    Outcomes[i] := -1;
+  for i := 1 to GetParameterCount do
+  begin
+    Parameter := GetParameter(i);
+    if Parameter.Enabled
+        and (Parameter.CriticalOutcome <> qoNone)
+        and (not Parameter.CriticalAtMinimum or (Parameter.Value <= Parameter.MinValue))
+        and (Parameter.CriticalAtMinimum or (Parameter.Value >= Parameter.MaxValue)) then
+      if Outcomes[Integer(Parameter.CriticalOutcome)] < 0 then
+        Outcomes[Integer(Parameter.CriticalOutcome)] := i;
+  end;
+  if Outcomes[3] >= 0 then
+    Selected := Outcomes[3]
+  else if Outcomes[1] >= 0 then
+    Selected := Outcomes[1]
+  else if Outcomes[2] >= 0 then
+    Selected := Outcomes[2]
+  else
+    Exit;
+  Result := True;
+  OutcomeEvent.Assign(GetParameter(Selected).CriticalEvent);
+  Outcome := GetParameter(Selected).CriticalOutcome;
+  Event := GetParameter(Selected).CriticalEventOverride;
+  if Event <> nil then
+  begin
+    if TrimWideString(Event.Text.Text) <> '' then
+      OutcomeEvent.Text.Text := Event.Text.Text;
+    if TrimWideString(Event.Picture.Text) <> '' then
+      OutcomeEvent.Picture.Text := Event.Picture.Text;
+    if TrimWideString(Event.Sound.Text) <> '' then
+      OutcomeEvent.Sound.Text := Event.Sound.Text;
+    if TrimWideString(Event.Music.Text) <> '' then
+      OutcomeEvent.Music.Text := Event.Music.Text;
+  end;
+end;
+
+procedure TTextQuest.Start(Money: Integer; PreserveExternalParameters: Boolean);
+var
+  i, StartId: Integer;
+begin
+  if PlayerInterface <> nil then
+  begin
+    TextShown := False;
+    OutcomeEvent.ClearTextFields;
+    Outcome := qoNone;
+    DisplayedEvent := nil;
+    StartId := -1;
+    for i := 1 to GetLocationCount do
+      if GetLocation(i).IsStart then
+      begin
+        StartId := GetLocation(i).Id;
+        Break;
+      end;
+    if StartId < 0 then
+    begin
+      ShowGameDialog('Cant find starting location');
+      Exit;
+    end;
+    for i := 1 to GetParameterCount do
+      if GetParameter(i).Enabled then
+      begin
+        GetParameter(i).Hidden := False;
+        GetParameter(i).CriticalEventOverride := nil;
+        if GetParameter(i).IsMoney and (Money >= 0) then
+          GetParameter(i).Value := Money
+        else if not PreserveExternalParameters or (FindTextPosW('ext_', GetParameter(i).NameText.Text) <> 1) then
+          if GetParameter(i).InitialRange.RangeCount > 0 then
+            GetParameter(i).Value := Trunc(GetParameter(i).InitialRange.GetRandomValue);
+      end;
+    for i := 1 to GetLocationCount do
+      GetLocation(i).VisitCount := 0;
+    ResetEventIndices;
+    for i := 1 to GetPathCount do
+      GetPath(i).TraversalCount := 0;
+    EnterLocation(StartId);
+  end;
+end;
+
+procedure TTextQuest.EnterLocation(LocationId: Integer);
+var
+  Location, Target: TLocation;
+  Caption, GroupCaption: WideString;
+  i, j, Selected: Integer;
+  Critical: Boolean;
+  Pending, Group, Chosen: TList;
+  Path, Other: TPath;
+  Eligible: Boolean;
+  MaxPriority, TotalPriority, RandomPriority: Double;
+  Event: TEvent;
+begin
+  if PlayerInterface = nil then
+    Exit;
+  Location := GetLocation(FindLocationIndex(LocationId));
+  if TextShown and not Location.IsEmpty then
+  begin
+    TextShown := False;
+    PlayerInterface.AddLocationContinueAction(LocationId);
+    Exit;
+  end;
+  Location.ApplyParameterChanges(Parameters);
+  if Location.Days > 0 then
+    PlayerInterface.AdvanceDays(Location.Days);
+  Inc(Location.VisitCount);
+  GroupCaption := '';
+  ShowParameters;
+  Critical := CheckCriticalParameters;
+  Event := Location.SelectEvent(Parameters);
+  if Event <> nil then
+    if not TextShown or not Location.IsEmpty then
+    begin
+      ShowEvent(Event);
+      if TrimWideString(Event.Text.Text) <> '' then
+        LastEventSource := 'Location ' + IntToWideString(Location.Id);
+    end;
+  if Critical then
+  begin
+    if TextShown then
+      PlayerInterface.AddContinueAction
+    else
+      ShowOutcome;
+    Exit;
+  end;
+  if Location.IsSuccess then
+  begin
+    PlayerInterface.AddSuccessAction;
+    Exit;
+  end;
+  if Location.IsDeath then
+  begin
+    PlayerInterface.AddDeathAction;
+    Exit;
+  end;
+  if Location.IsFailure then
+  begin
+    PlayerInterface.AddFailureAction;
+    Exit;
+  end;
+  Pending := TList.Create;
+  Group := TList.Create;
+  Chosen := TList.Create;
+  for i := 1 to GetPathCount do
+  begin
+    Path := GetPath(i);
+    if (Location.Id <> Path.FromLocationId) or ((Path.TraversalLimit > 0) and (Path.TraversalCount >= Path.TraversalLimit)) then
+      Continue;
+    Eligible := False;
+    for j := 1 to GetLocationCount do
+    begin
+      Target := GetLocation(j);
+      if Target.Id = Path.ToLocationId then
+      begin
+        Eligible := (Target.VisitLimit = 0) or (Target.VisitLimit > Target.VisitCount);
+        Break;
+      end;
+    end;
+    if not Eligible then
+      Continue;
+    Path.CheckAvailable(Parameters);
+    if not Path.Available then
+    begin
+      if not Path.AlwaysShow then
+        Continue;
+      if TrimWideString(Path.Caption.Text) = '' then
+        Continue;
+    end;
+    Pending.Add(Path);
+  end;
+  while Pending.Count > 0 do
+  begin
+    Path := TPath(Pending[0]);
+    GroupCaption := ExpandText(TrimWideString(Path.Caption.Text), False);
+    Group.Add(Path);
+    Pending.Delete(0);
+    for i := Pending.Count - 1 downto 0 do
+    begin
+      Path := TPath(Pending[i]);
+      if GroupCaption = ExpandText(TrimWideString(Path.Caption.Text), False) then
+      begin
+        Pending.Delete(i);
+        if Path.Available or (Group.Count <= 0) then
+        begin
+          Group.Add(Path);
+          if Group.Count > 1 then
+          begin
+            Path := TPath(Group[0]);
+            if not Path.Available then
+              Group.Delete(0);
+          end;
+        end;
+      end;
+    end;
+    MaxPriority := 0;
+    for i := 0 to Group.Count - 1 do
+    begin
+      Path := TPath(Group[i]);
+      if MaxPriority < Path.Priority then
+        MaxPriority := Path.Priority;
+    end;
+    if Group.Count = 1 then
+    begin
+      if System.Random <= MaxPriority then
+        Chosen.Add(Group[0]);
+    end
+    else
+    begin
+      for i := Group.Count - 1 downto 0 do
+      begin
+        Path := TPath(Group[i]);
+        if Path.Priority <= MaxPriority * 0.01 then
+          Group.Delete(i);
+      end;
+      TotalPriority := 0;
+      for i := 0 to Group.Count - 1 do
+      begin
+        Path := TPath(Group[i]);
+        TotalPriority := TotalPriority + Path.Priority;
+      end;
+      RandomPriority := System.Random * TotalPriority;
+      Selected := Group.Count - 1;
+      for i := 0 to Group.Count - 1 do
+      begin
+        Path := TPath(Group[i]);
+        if Path.Priority > RandomPriority then
+        begin
+          Selected := i;
+          Break;
+        end;
+        RandomPriority := RandomPriority - Path.Priority;
+      end;
+      Chosen.Add(Group[Selected]);
+    end;
+    Group.Clear;
+  end;
+  if Chosen.Count = 0 then
+  begin
+    Chosen.Free;
+    Group.Free;
+    Pending.Free;
+    ShowGameDialog(AnsiString('No available answers from location ' + IntToWideString(Location.Id)));
+    Exit;
+  end;
+  if Chosen.Count = 1 then
+  begin
+    Path := TPath(Chosen[0]);
+    if TrimWideString(Path.Caption.Text) = '' then
+    begin
+      Chosen.Free;
+      Group.Free;
+      Pending.Free;
+      FollowPath(Path.Id);
+      Exit;
+    end;
+  end;
+  for i := 1 to Chosen.Count * 2 do
+  begin
+    Selected := System.Random(Chosen.Count);
+    Path := TPath(Chosen[Selected]);
+    j := System.Random(Chosen.Count);
+    Chosen[Selected] := Chosen[j];
+    Chosen[j] := Path;
+  end;
+  for i := 2 to Chosen.Count do
+    for j := 0 to Chosen.Count - i do
+    begin
+      Path := TPath(Chosen[j]);
+      Other := TPath(Chosen[j + 1]);
+      if Other.DisplayOrder < Path.DisplayOrder then
+      begin
+        Chosen[j] := Other;
+        Chosen[j + 1] := Path;
+      end;
+    end;
+  for i := 0 to Chosen.Count - 1 do
+  begin
+    Path := TPath(Chosen[i]);
+    Caption := TrimWideString(Path.Caption.Text);
+    if Caption <> '' then
+    begin
+      Caption := ExpandText(Caption, True);
+      if Path.Available then
+        PlayerInterface.AddPathAction(Caption, Path.Id)
+      else
+        PlayerInterface.AddDisabledPath(Caption);
+    end;
+  end;
+  Chosen.Free;
+  Group.Free;
+  Pending.Free;
+  TextShown := False;
+end;
+
+procedure TTextQuest.FollowPath(PathId: Integer);
+var
+  Path: TPath;
+  Critical: Boolean;
+begin
+  if PlayerInterface <> nil then
+  begin
+    Path := GetPath(FindPathIndex(PathId));
+    if TextShown and (TrimWideString(Path.Event.Text.Text) <> '') then
+    begin
+      TextShown := False;
+      PlayerInterface.AddPathContinueAction(PathId);
+    end
+    else
+    begin
+      Path.ApplyParameterChanges(Parameters);
+      if Path.Days > 0 then
+        PlayerInterface.AdvanceDays(Path.Days);
+      Inc(Path.TraversalCount);
+      ShowParameters;
+      Critical := CheckCriticalParameters;
+      ShowEvent(Path.Event);
+      LastEventSource := 'Path ' + IntToWideString(Path.Id);
+      if Critical then
+      begin
+        if TextShown then
+          PlayerInterface.AddContinueAction
+        else
+          ShowOutcome;
+      end
+      else
+        EnterLocation(Path.ToLocationId);
+    end;
+  end;
+end;
+
+procedure TTextQuest.ShowEvent(Event: TEvent);
+var
+  Text: WideString;
+begin
+  if (PlayerInterface <> nil) and (Event <> nil) then
+  begin
+    DisplayedEvent := Event;
+    Text := TrimWideString(Event.Text.Text);
+    if Text <> '' then
+    begin
+      Text := ExpandText(Text, True);
+      PlayerInterface.ShowText(Text);
+      TextShown := True;
+    end;
+    if TrimWideString(Event.Picture.Text) <> '' then
+      PlayerInterface.ShowPicture(TrimWideString(Event.Picture.Text));
+    if TrimWideString(Event.Music.Text) <> '' then
+      PlayerInterface.PlayMusic(TrimWideString(Event.Music.Text));
+    if TrimWideString(Event.Sound.Text) <> '' then
+      PlayerInterface.PlaySound(TrimWideString(Event.Sound.Text));
+  end;
+end;
+
+procedure TTextQuest.ShowOutcome;
+begin
+  if PlayerInterface <> nil then
+  begin
+    ShowEvent(OutcomeEvent);
+    LastEventSource := 'Critical param value';
+    case Outcome of
+      qoFailure: PlayerInterface.AddFailureAction;
+      qoSuccess: PlayerInterface.AddSuccessAction;
+      qoDeath: PlayerInterface.AddDeathAction;
+    end;
+  end;
+end;
+
+procedure TTextQuest.ShowParameters;
+var
+  ValueText, Text: WideString;
+  i: Integer;
+begin
+  if PlayerInterface <> nil then
+  begin
+    Text := '';
+    for i := 1 to GetParameterCount do
+      if GetParameter(i).Enabled and not GetParameter(i).Hidden and ((GetParameter(i).Value <> 0) or GetParameter(i).ShowWhenZero) then
+      begin
+        ValueText := GetParameter(i).GetValueText(GetParameter(i).Value);
+        ValueText := ReplaceAllWideString(ValueText, '<>', IntToWideString(GetParameter(i).Value));
+        Text := Text + ValueText + #13#10;
+      end;
+    Text := ExpandText(Text, True);
+    PlayerInterface.ShowParameters(Text);
+  end;
+end;
+
+end.

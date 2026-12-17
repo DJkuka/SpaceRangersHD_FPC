@@ -1,0 +1,3 @@
+[submodule "vendor/fpc"]
+	path = vendor/fpc
+	url = https://github.com/pakompom/fpc_sr.git

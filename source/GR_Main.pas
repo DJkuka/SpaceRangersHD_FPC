@@ -1,0 +1,4108 @@
+unit GR_Main;
+
+{$I GameOptions.inc}
+{$POINTERMATH ON}
+
+interface
+
+uses
+{$IFDEF MSWINDOWS}
+  Windows,
+{$ENDIF}
+  GameSystem,
+  GR_Music,
+  DirectSound,
+  EC_Thread,
+  GR_Sound,
+  EC_Data,
+  EC_OKGF,
+  EC_Buf,
+  GameGraphics,
+  EC_Cache,
+  EC_BlockPar,
+  EC_Str,
+  GR_GraphBuf,
+  SyncObjs,
+  Classes,
+  Types;
+
+const
+
+  GameVersionText = '2.1.2500';
+
+  ModSelectionConfigPath = 'Mods\ModCFG.txt';
+
+type
+
+  TCCInterface = class;
+
+  TCursorUnit = class;
+
+  PointerToTCCSnapshot = ^TCCSnapshot;
+
+  TWindowMessageCallbackGR = procedure(Message: Cardinal; WParam: Cardinal; LParam: Integer) of object;
+
+  TRuntimeCallbackGR = procedure;
+
+  TDebugKeyCallbackGR = procedure(Key: Word);
+
+  TBlendPixel16 = procedure(Pixel: Pointer; Color: Word; Alpha: Byte); cdecl;
+
+  TMemoryStatusEx = TGameMemoryStatus;
+
+  TCursorUnit = class(TObject)
+    Prev: TCursorUnit;
+    Next: TCursorUnit;
+    Name: WideString;
+    ImagePath: WideString;
+    HotSpot: TPoint;
+  end;
+
+  PCCSnapshot = PointerToTCCSnapshot;
+
+  TCCSnapshot = record
+    Prev: PCCSnapshot;
+    Next: PCCSnapshot;
+    ResourceChecksumFailed: Boolean;
+    TamperDetected: Boolean;
+    Flag0A: Boolean;
+    ProtectedStateXorSeed: Integer;
+    Value10: Integer;
+    IntegrityStatus: Integer;
+    IntegrityError: Integer;
+    IntegrityChecksum: Cardinal;
+    IntegrityChecksum1: Cardinal;
+    IntegrityChecksum2: Cardinal;
+    EncodedCheatPoints: Integer;
+    EditableStateApplied: Boolean;
+  end;
+
+  TCCInterface = class(TObject)
+    Buffer: TBufEC;
+    SnapshotHead: PCCSnapshot;
+    Lock: TCriticalSection;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Reset;
+    function GetSnapshot: PCCSnapshot;
+    function CreateDecoy: PCCSnapshot;
+    function CreateEmptySnapshot: PCCSnapshot;
+    function CopySnapshot(Source: PCCSnapshot): PCCSnapshot;
+    procedure CommitSnapshot(Snapshot: PCCSnapshot);
+    procedure ClearSnapshots;
+    function GetResourceChecksumFailed: Boolean;
+    procedure SetResourceChecksumFailed(Value: Boolean);
+    function GetTamperDetected: Boolean;
+    procedure SetTamperDetected(Value: Boolean);
+    function GetFlag0A: Boolean;
+    procedure SetFlag0A(Value: Boolean);
+    function GetEditableStateApplied: Boolean;
+    procedure SetEditableStateApplied(Value: Boolean);
+    function GetProtectedStateXorSeed: Integer;
+    procedure SetProtectedStateXorSeed(Value: Integer);
+    function GetValue10: Integer;
+    procedure SetValue10(Value: Integer);
+    function GetIntegrityStatus: Integer;
+    procedure SetIntegrityStatus(Value: Integer);
+    function GetIntegrityError: Integer;
+    procedure SetIntegrityError(Value: Integer);
+    function GetIntegrityChecksum: Cardinal;
+    procedure SetIntegrityChecksum(Value: Cardinal);
+    function GetIntegrityChecksum1: Cardinal;
+    procedure SetIntegrityChecksum1(Value: Cardinal);
+    function GetIntegrityChecksum2: Cardinal;
+    procedure SetIntegrityChecksum2(Value: Cardinal);
+    function GetEncodedCheatPoints: Integer;
+    procedure SetEncodedCheatPoints(Value: Integer);
+  end;
+
+var
+
+  RuntimeActive: Boolean;
+
+  VSyncEnabled: Boolean;
+
+  PathGrowEnabled: Boolean;
+
+  ShowSystemMouse: Boolean;
+
+  RenderScratchBuffer: TGraphBufGR;
+
+  AuxRenderBuffer: TGraphBufGR;
+
+  SelectedLanguage: WideString;
+
+  RequestedLanguage: WideString;
+
+  AvailableLanguageCodes: WideString;
+
+  OverrideGameUserDirectory: WideString;
+
+  CurrentPixelFormat: TPixelFormatGR;
+
+  GameScreenWidth: Integer;
+
+  GameScreenHeight: Integer;
+
+  GameScreenRect: TRect;
+
+  ScrollInteriorRect: TRect;
+
+  MainWindowHandle: Cardinal;
+
+  WideCaseTable: array of TWideCasePair;
+
+const
+{$IFDEF WASI}
+  // Match the namespace of the statically linked C implementation.
+  OkgfLibraryName = 'env';
+{$ELSEIF Defined(MSWINDOWS)}
+  OkgfLibraryName = 'okgf.dll';
+{$ELSE}
+  OkgfLibraryName = 'okgf';
+{$ENDIF}
+
+function OKGF_MulTable256x256: Pointer; cdecl; external OkgfLibraryName name 'OKGF_MulTable256x256';
+
+function OKGF_ReadStart_Buf(
+    Source: Pointer;
+    SourceSize: Integer;
+    out Width: Integer;
+    out Height: Integer
+): POkgfReadContext; cdecl; external OkgfLibraryName name 'OKGF_ReadStart_Buf';
+
+function OKGF_Read(
+    Context: POkgfReadContext;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    RedMask: Cardinal;
+    GreenMask: Cardinal;
+    BlueMask: Cardinal;
+    AlphaMask: Cardinal;
+    BytesPerPixel: Integer
+): Integer; cdecl; external OkgfLibraryName name 'OKGF_Read';
+
+function OKGF_ReadStartPal_Buf(
+    Source: Pointer;
+    SourceSize: Integer;
+    out Width: Integer;
+    out Height: Integer;
+    out PaletteCount: Integer;
+    out BytesPerPixel: Integer
+): POkgfReadContext; cdecl; external OkgfLibraryName name 'OKGF_ReadStartPal_Buf';
+
+function OKGF_ReadPal(
+    Context: POkgfReadContext;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    Palette: PColorRGBA
+): Integer; cdecl; external OkgfLibraryName name 'OKGF_ReadPal';
+
+function OKGF_Write_PNG_File(
+    FileName: PAnsiChar;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    Width: Integer;
+    Height: Integer;
+    HasAlpha: Integer;
+    SwapRedBlue: Integer
+): Integer; cdecl; external OkgfLibraryName name 'OKGF_Write_PNG_File';
+
+function OKGF_Write_BMP_File(
+    FileName: PAnsiChar;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    BitsPerPixel: Integer;
+    RedMask: Cardinal;
+    GreenMask: Cardinal;
+    BlueMask: Cardinal;
+    AlphaMask: Cardinal;
+    Width: Integer;
+    Height: Integer
+): Integer; cdecl; external OkgfLibraryName name 'OKGF_Write_BMP_File';
+
+procedure OKGR_AlphaBuf_Draw_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    Source: Pointer
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaBuf_Draw_RGBA';
+
+procedure OKGR_TransAlphaBuf_Draw_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    Source: Pointer
+); cdecl; external OkgfLibraryName name 'OKGR_TransAlphaBuf_Draw_RGBA';
+
+procedure OKGR_AlphaIndexed_Draw_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    Source: Pointer
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_Draw_RGBA';
+
+procedure OKGR_AlphaIndexed_AlphaDraw_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    Source: Pointer
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_AlphaDraw_RGBA';
+
+procedure OKGR_TransBuf_Draw_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    Source: Pointer
+); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_Draw_RGBA';
+
+// OKGF takes a pointer to each clipping rectangle. Delphi Win32 passed these
+// const records by reference; FPC may pass their contents in registers instead.
+// Keep the pointer ABI explicit at the C boundary (original call at $4C8644,
+// OKGR_AlphaBuf_DrawClip_16 reads that pointer at okgf.dll:$1005365D).
+procedure OKGR_TransBuf_DrawClip_WORD(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_DrawClip_WORD';
+
+function OKGR_TransBuf_BuildFromRGBA_16(
+    Source: Pointer;
+    Pitch: Integer;
+    Width: Integer;
+    Height: Integer;
+    Dest: Pointer
+): Integer; cdecl; external OkgfLibraryName name 'OKGR_TransBuf_BuildFromRGBA_16';
+
+procedure OKGR_TransAlphaBuf_DrawClip_WORD(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_TransAlphaBuf_DrawClip_WORD';
+
+procedure OKGR_AlphaBuf_DrawClip_16(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaBuf_DrawClip_16';
+
+function OKGR_TransAlphaBuf_BuildFromRGBA_16(
+    Source: Pointer;
+    Pitch: Integer;
+    Width: Integer;
+    Height: Integer;
+    Dest: Pointer
+): Integer; cdecl; external OkgfLibraryName name 'OKGR_TransAlphaBuf_BuildFromRGBA_16';
+
+function OKGR_AlphaBuf_BuildFromRGBA(
+    Source: Pointer;
+    Pitch: Integer;
+    Width: Integer;
+    Height: Integer;
+    Dest: Pointer
+): Integer; cdecl; external OkgfLibraryName name 'OKGR_AlphaBuf_BuildFromRGBA';
+
+procedure OKGR_AlphaSimpleBuf_Draw_16(
+    Dest: Pointer;
+    DestPitch: Integer;
+    DestX: Integer;
+    DestY: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    SourceX: Integer;
+    SourceY: Integer;
+    Width: Integer;
+    Height: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaSimpleBuf_Draw_16';
+
+procedure OKGR_MaskBuf_DrawClip_DWORD(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    Color: Cardinal;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_MaskBuf_DrawClip_DWORD';
+
+procedure OKGR_TransBuf_FillAlphaClip_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    constref Clip: TRect;
+    Color: Cardinal
+); cdecl; external OkgfLibraryName name 'OKGR_TransBuf_FillAlphaClip_RGBA';
+
+procedure OKGR_AlphaIndexed_CopyDrawClip_WORD(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_CopyDrawClip_WORD';
+
+procedure OKGR_AlphaIndexed_AlphaDrawClip_16(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_AlphaIndexed_AlphaDrawClip_16';
+
+function OKGR_RotateBuf_Build(
+    Width: Integer;
+    Height: Integer;
+    SourceWidth: Integer;
+    SourceHeight: Integer;
+    CenterX: Integer;
+    CenterY: Integer
+): Pointer; cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Build';
+
+procedure OKGR_RotateBuf_Free(Buffer: Pointer); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Free';
+
+procedure OKGR_RotateBuf_Size(
+    X: Integer;
+    Y: Integer;
+    Angle: Byte;
+    RotationMap: Pointer;
+    var Bounds: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Size';
+
+procedure OKGR_RotateBuf_Draw_BYTE(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    Width: Integer;
+    Height: Integer;
+    Angle: Byte;
+    RotationMap: Pointer
+); cdecl; external OkgfLibraryName name 'OKGR_RotateBuf_Draw_BYTE';
+
+function OKGR_LightBuf_Create(Width: Integer; Height: Integer): Pointer; cdecl; external OkgfLibraryName name 'OKGR_LightBuf_Create';
+
+procedure OKGR_LightBuf_Destroy(Buffer: Pointer); cdecl; external OkgfLibraryName name 'OKGR_LightBuf_Destroy';
+
+procedure OKGR_LightBuf_SetSme(Buffer: Pointer; X: Integer; Y: Integer); cdecl; external OkgfLibraryName name 'OKGR_LightBuf_SetSme';
+
+procedure OKGR_LightBuf_Init(Buffer: Pointer; Value: Byte); cdecl; external OkgfLibraryName name 'OKGR_LightBuf_Init';
+
+procedure OKGR_LightBuf_LoadFromPalBuf(
+    Buffer: Pointer;
+    Source: Pointer;
+    Width: Integer;
+    Height: Integer;
+    Pitch: Integer;
+    Palette: PColorRGBA
+); cdecl; external OkgfLibraryName name 'OKGR_LightBuf_LoadFromPalBuf';
+
+procedure OKGR_LightBuf_Rotate(
+    Dest: Pointer;
+    Source: Pointer;
+    RotationMap: Pointer;
+    Angle: Byte
+); cdecl; external OkgfLibraryName name 'OKGR_LightBuf_Rotate';
+
+function OKGR_Planet2_TemplBuild(
+    Source: Pointer;
+    Pitch: Integer;
+    Height: Integer;
+    TextureWidth: Integer;
+    TextureHeight: Integer;
+    var ByteCount: Integer
+): Pointer; cdecl; external OkgfLibraryName name 'OKGR_Planet2_TemplBuild';
+
+procedure OKGR_Planet2_TemplDel(TemplateData: Pointer); cdecl; external OkgfLibraryName name 'OKGR_Planet2_TemplDel';
+
+procedure OKGR_Planet2_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData: Pointer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    WidthMask: Integer;
+    MapOffset: Integer;
+    LightBuffer: Pointer;
+    Palette: Pointer;
+    X: Integer;
+    Y: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_Planet2_DrawAndLight_32';
+
+procedure OKGR_Planet3_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData: Pointer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    WidthMask: Integer;
+    MapOffset: Integer;
+    LightBuffer: Pointer;
+    Palette: Pointer;
+    X: Integer;
+    Y: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_Planet3_DrawAndLight_32';
+
+procedure OKGR_Planet4_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData: Pointer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    WidthMask: Integer;
+    MapOffset: Integer;
+    LightBuffer: Pointer;
+    Palette: Pointer;
+    X: Integer;
+    Y: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_Planet4_DrawAndLight_32';
+
+procedure OKGR_Copy_XY_XY_WORD(
+    Dest: Pointer;
+    DestPitch: Integer;
+    DestX: Integer;
+    DestY: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    SourceX: Integer;
+    SourceY: Integer;
+    Width: Integer;
+    Height: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_Copy_XY_XY_WORD';
+
+procedure OKGR_HACopy_XY_XY_16(
+    Dest: Pointer;
+    DestPitch: Integer;
+    DestX: Integer;
+    DestY: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    SourceX: Integer;
+    SourceY: Integer;
+    Width: Integer;
+    Height: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_HACopy_XY_XY_16';
+
+procedure OKGF_ConvertRGBto565(
+    Source: Pointer;
+    Dest: Pointer;
+    Pitch: Integer;
+    Width: Integer;
+    Height: Integer
+); cdecl; external OkgfLibraryName name 'OKGF_ConvertRGBto565';
+
+procedure OKGF_Convert565toBGRA(
+    Source: Pointer;
+    SourcePitch: Integer;
+    Dest: Pointer;
+    DestPitch: Integer;
+    Width: Integer;
+    Height: Integer
+); cdecl; external OkgfLibraryName name 'OKGF_Convert565toBGRA';
+
+procedure OKGR_ShrLightMask_16(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    Width: Integer;
+    Height: Integer
+); cdecl; external OkgfLibraryName name 'OKGR_ShrLightMask_16';
+
+procedure OKGR_Circle_DrawClip_BYTE(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Radius: Integer;
+    Color: Byte;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_Circle_DrawClip_BYTE';
+
+procedure OKGR_Circle_DrawFillClip_BYTE(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Radius: Integer;
+    Color: Byte;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_Circle_DrawFillClip_BYTE';
+
+procedure OKGR_PixelAlpha_16(Pixel: Pointer; Color: Word; Alpha: Byte); cdecl; external OkgfLibraryName name 'OKGR_PixelAlpha_16';
+
+function OKGR_Line_Clip(
+    var X1: Integer;
+    var Y1: Integer;
+    var X2: Integer;
+    var Y2: Integer;
+    constref Clip: TRect
+): Integer; cdecl; external OkgfLibraryName name 'OKGR_Line_Clip';
+
+function OKGR_LineColor_Clip(
+    var X1: Integer;
+    var Y1: Integer;
+    var Color1: Cardinal;
+    var X2: Integer;
+    var Y2: Integer;
+    var Color2: Cardinal;
+    constref Clip: TRect
+): Integer; cdecl; external OkgfLibraryName name 'OKGR_LineColor_Clip';
+
+procedure OKGR_Line_Draw_WORD(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X1: Integer;
+    Y1: Integer;
+    X2: Integer;
+    Y2: Integer;
+    Color: Word
+); cdecl; external OkgfLibraryName name 'OKGR_Line_Draw_WORD';
+
+procedure OKGR_Line_DrawClip_WORD(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X1: Integer;
+    Y1: Integer;
+    X2: Integer;
+    Y2: Integer;
+    Color: Word;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_Line_DrawClip_WORD';
+
+procedure OKGR_FillTrapezium_DWORD(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X1: Integer;
+    X2: Integer;
+    Y1: Integer;
+    X3: Integer;
+    X4: Integer;
+    Y2: Integer;
+    Color: Cardinal;
+    constref Clip: TRect
+); cdecl; external OkgfLibraryName name 'OKGR_FillTrapezium_DWORD';
+
+procedure OKGF_Rescale(
+    Dest: Pointer;
+    Width: Integer;
+    Height: Integer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourceWidth: Integer;
+    SourceHeight: Integer;
+    SourcePitch: Integer;
+    BytesPerPixel: Integer;
+    Filter: Integer
+); cdecl; external OkgfLibraryName name 'OKGF_Rescale';
+
+procedure OKGR_F5_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer); cdecl; external OkgfLibraryName name 'OKGR_F5_DrawRGBA';
+
+procedure OKGR_F6_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer); cdecl; external OkgfLibraryName name 'OKGR_F6_DrawRGBA';
+
+var
+
+  InstallConfig: TBlockParEC;
+
+  LanguageInstallConfig: TBlockParEC;
+
+  UserSettingsConfig: TBlockParEC;
+
+  MainDataConfig: TBlockParEC;
+
+  LanguageDataConfig: TBlockParEC;
+
+  UiStyleConfig: TBlockParEC;
+
+  SelectedMods: WideString;
+
+  SelectedModsDisplaySuffix: WideString;
+
+  LoadedSaveModSet: WideString;
+
+  SuppressModRetryPrompt: Boolean = False;
+
+  SkipModsOnReload: Boolean = False;
+
+  WindowedModeRequested: Boolean = False;
+
+  ExitScreenLoop: Boolean = False;
+
+  FullFrameRedrawRequested: Boolean = True;
+
+  DisplayBrightness: Single = 0;
+
+  DisplayContrast: Single = 0;
+
+  RobotBrightness: Single = 0;
+
+  RobotContrast: Single = 0;
+
+  OffscreenFrameUpdated: Boolean = False;
+
+  OffscreenLastPresentationTick: Cardinal = 0;
+
+  InterfaceBlendPalette: Pointer = nil;
+
+  RequestedRefreshRate: Integer = 0;
+
+  PresentWithoutLimit: Boolean = False;
+
+  ModInstallConfigs: TList = nil;
+
+  ModLanguageInstallConfigs: TList = nil;
+
+  ApplyEditableSaveOnLoad: Boolean = False;
+
+  EditableSaveFileName: WideString = '';
+
+  ModShipNameConfig: TBlockParEC = nil;
+
+  ModRuinNameConfig: TBlockParEC = nil;
+
+  NewGameSeedText: WideString = '';
+
+  CacheLoadLoggingEnabled: Boolean = False;
+
+  SoundManager: TSoundControl = nil;
+
+  MusicManager: TMusicControl = nil;
+
+  ShowFrameRate: Boolean = False;
+
+  FirstRegisteredCursor: TCursorUnit = nil;
+
+  LastRegisteredCursor: TCursorUnit = nil;
+
+  BuildVersionMismatch: Boolean = False;
+
+  DebugKeyCallback: TDebugKeyCallbackGR = nil;
+
+  CustomCursorEnabled: Boolean = True;
+
+  LastMouseMessageTick: Cardinal = 0;
+
+  ProcessorCoreCount: Integer = 1;
+
+  GameRenderer: TGameRenderer = nil;
+
+  OffscreenTexture: IGameImage = nil;
+
+  OffscreenFillViewport: Boolean = False;
+
+  UseDesktopDisplayMode: Boolean = False;
+
+  SelectedGameDisplayMode: Integer = -1;
+
+  SelectedRobotDisplayMode: Integer = -1;
+
+  AltResolutionSwitch: Boolean = False;
+
+  LastPresentationTick: Cardinal = 0;
+
+  PresentationFrameRate: Cardinal = 0;
+
+  RuntimeWatchdog: TThreadEC = nil;
+
+  EditableSaveBlock: TBlockParEC;
+
+  GameDataConfig: TBlockParEC;
+
+  NewGameSettingsConfig: TBlockParEC;
+
+  UiDepthConfig: TBlockParEC;
+
+  CacheDataRoot: TDataEC;
+
+  GlobalCache: TCacheEC;
+
+  SavePreviewGraph: TGraphBufGR;
+
+  SecondarySavePreviewGraph: TGraphBufGR;
+
+  PerformanceCounterFrequency: Int64;
+
+  DebugCommandMessage: Cardinal;
+
+  BlendPixel16: TBlendPixel16;
+
+  RuntimeExitCheckCallback1: procedure;
+
+  RuntimeExitCheckCallback2: procedure;
+
+  OnMessageIdle: TRuntimeCallbackGR;
+
+  OnMessageResume: TRuntimeCallbackGR;
+
+  CCInterface: TCCInterface;
+
+  RuntimeStartupTick: Cardinal;
+
+  MainRuntimeThreadId: TThreadID;
+
+  DesktopDisplayMode: TGameDisplayMode;
+
+  GameDisplayModes: TGameDisplayModes;
+
+  RobotDisplayModes: TGameDisplayModes;
+
+  ExtraScreenWidth: Integer;
+
+  ExtraScreenHeight: Integer;
+
+  CachedGameUserDirectory: WideString = '';
+
+procedure LogMemoryUsage;
+
+function Ex_OKGF_MulTable256x256: Pointer;
+
+function BeginImageRead(Source: Pointer; SourceSize: Integer; out Width: Integer; out Height: Integer): POkgfReadContext;
+
+function ReadImagePixels(
+    Context: POkgfReadContext;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    RedMask: Cardinal;
+    GreenMask: Cardinal;
+    BlueMask: Cardinal;
+    AlphaMask: Cardinal;
+    BytesPerPixel: Integer
+): Integer;
+
+function BeginIndexedImageRead(
+    Source: Pointer;
+    SourceSize: Integer;
+    out Width: Integer;
+    out Height: Integer;
+    out PaletteCount: Integer;
+    out BytesPerPixel: Integer
+): POkgfReadContext;
+
+function ReadIndexedImagePixels(Context: POkgfReadContext; Pixels: Pointer; PitchBytes: Integer; Palette: PColorRGBA): Integer;
+
+function WritePngFile(
+    const FileName: UnicodeString;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    Width: Integer;
+    Height: Integer;
+    HasAlpha: Integer;
+    SwapRedBlue: Integer
+): Integer;
+
+function WriteBmpFile(
+    const FileName: UnicodeString;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    BitsPerPixel: Integer;
+    RedMask: Cardinal;
+    GreenMask: Cardinal;
+    BlueMask: Cardinal;
+    AlphaMask: Cardinal;
+    Width: Integer;
+    Height: Integer
+): Integer;
+
+procedure Ex_OKGR_AlphaBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure Ex_OKGR_TransAlphaBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure Ex_OKGR_AlphaIndexed_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure Ex_OKGR_AlphaIndexed_AlphaDraw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure Ex_OKGR_TransBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure Ex_OKGR_TransBuf_DrawClip_WORD(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
+
+function Ex_OKGR_TransBuf_BuildFromRGBA_16(Source: Pointer; Pitch: Integer; Width: Integer; Height: Integer; Dest: Pointer): Integer;
+
+procedure Ex_OKGR_TransAlphaBuf_DrawClip_WORD(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
+
+procedure Ex_OKGR_AlphaBuf_DrawClip_16(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
+
+function Ex_OKGR_TransAlphaBuf_BuildFromRGBA_16(Source: Pointer; Pitch: Integer; Width: Integer; Height: Integer; Dest: Pointer): Integer;
+
+function Ex_OKGR_AlphaBuf_BuildFromRGBA(Source: Pointer; Pitch: Integer; Width: Integer; Height: Integer; Dest: Pointer): Integer;
+
+procedure Ex_OKGR_AlphaSimpleBuf_Draw_16(
+    Dest: Pointer;
+    DestPitch: Integer;
+    DestX: Integer;
+    DestY: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    SourceX: Integer;
+    SourceY: Integer;
+    Width: Integer;
+    Height: Integer
+);
+
+procedure Ex_OKGR_MaskBuf_DrawClip_DWORD(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    Color: Cardinal;
+    const Clip: TRect
+);
+
+procedure Ex_OKGR_TransBuf_FillAlphaClip_RGBA(
+    Dest: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Source: Pointer;
+    const Clip: TRect;
+    Color: Cardinal
+);
+
+procedure Ex_OKGR_AlphaIndexed_CopyDrawClip_WORD(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
+
+procedure Ex_OKGR_AlphaIndexed_AlphaDrawClip_16(Dest: Pointer; Pitch: Integer; X: Integer; Y: Integer; Source: Pointer; const Clip: TRect);
+
+function Ex_OKGR_RotateBuf_Build(
+    Width: Integer;
+    Height: Integer;
+    SourceWidth: Integer;
+    SourceHeight: Integer;
+    CenterX: Integer;
+    CenterY: Integer
+): Pointer;
+
+procedure Ex_OKGR_RotateBuf_Free(Buffer: Pointer);
+
+procedure Ex_OKGR_RotateBuf_Size(X: Integer; Y: Integer; Angle: Byte; RotationMap: Pointer; var Bounds: TRect);
+
+procedure Ex_OKGR_RotateBuf_Draw_BYTE(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    Width: Integer;
+    Height: Integer;
+    Angle: Byte;
+    RotationMap: Pointer
+);
+
+function Ex_OKGR_LightBuf_Create(Width: Integer; Height: Integer): Pointer;
+
+procedure Ex_OKGR_LightBuf_Destroy(Buffer: Pointer);
+
+procedure Ex_OKGR_LightBuf_SetSme(Buffer: Pointer; X: Integer; Y: Integer);
+
+procedure Ex_OKGR_LightBuf_Init(Buffer: Pointer; Value: Byte);
+
+procedure Ex_OKGR_LightBuf_LoadFromPalBuf(
+    Buffer: Pointer;
+    Source: Pointer;
+    Width: Integer;
+    Height: Integer;
+    Pitch: Integer;
+    Palette: PColorRGBA
+);
+
+procedure Ex_OKGR_LightBuf_Rotate(Dest: Pointer; Source: Pointer; RotationMap: Pointer; Angle: Byte);
+
+function Ex_OKGR_Planet2_TemplBuild(
+    Source: Pointer;
+    Pitch: Integer;
+    Height: Integer;
+    TextureWidth: Integer;
+    TextureHeight: Integer;
+    var ByteCount: Integer
+): Pointer;
+
+function Ex_OKGR_Planet2_TemplDel(TemplateData: Pointer): Integer;
+
+procedure Ex_OKGR_Planet2_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData: Pointer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    WidthMask: Integer;
+    MapOffset: Integer;
+    LightBuffer: Pointer;
+    Palette: Pointer;
+    X: Integer;
+    Y: Integer
+);
+
+procedure Ex_OKGR_Planet3_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData: Pointer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    WidthMask: Integer;
+    MapOffset: Integer;
+    LightBuffer: Pointer;
+    Palette: Pointer;
+    X: Integer;
+    Y: Integer
+);
+
+procedure Ex_OKGR_Planet4_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData: Pointer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    WidthMask: Integer;
+    MapOffset: Integer;
+    LightBuffer: Pointer;
+    Palette: Pointer;
+    X: Integer;
+    Y: Integer
+);
+
+procedure Ex_OKGR_Copy_XY_XY_WORD(
+    Dest: Pointer;
+    DestPitch: Integer;
+    DestX: Integer;
+    DestY: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    SourceX: Integer;
+    SourceY: Integer;
+    Width: Integer;
+    Height: Integer
+);
+
+procedure Ex_OKGR_HACopy_XY_XY_16(
+    Dest: Pointer;
+    DestPitch: Integer;
+    DestX: Integer;
+    DestY: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    SourceX: Integer;
+    SourceY: Integer;
+    Width: Integer;
+    Height: Integer
+);
+
+procedure Ex_OKGF_ConvertRGBto565(Source: Pointer; Dest: Pointer; Pitch: Integer; Width: Integer; Height: Integer);
+
+procedure Ex_OKGF_Convert565toBGRA(
+    Source: Pointer;
+    SourcePitch: Integer;
+    Dest: Pointer;
+    DestPitch: Integer;
+    Width: Integer;
+    Height: Integer
+);
+
+procedure Ex_OKGR_ShrLightMask_16(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourcePitch: Integer;
+    Width: Integer;
+    Height: Integer
+);
+
+procedure Ex_OKGR_Circle_DrawClip_BYTE(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Radius: Integer;
+    Color: Byte;
+    const Clip: TRect
+);
+
+procedure Ex_OKGR_Circle_DrawFillClip_BYTE(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X: Integer;
+    Y: Integer;
+    Radius: Integer;
+    Color: Byte;
+    const Clip: TRect
+);
+
+function Ex_OKGR_Line_Clip(var X1: Integer; var Y1: Integer; var X2: Integer; var Y2: Integer; const Clip: TRect): Integer;
+
+function Ex_OKGR_LineColor_Clip(
+    var X1: Integer;
+    var Y1: Integer;
+    var Color1: Cardinal;
+    var X2: Integer;
+    var Y2: Integer;
+    var Color2: Cardinal;
+    const Clip: TRect
+): Integer;
+
+procedure Ex_OKGR_Line_Draw_WORD(Pixels: Pointer; Pitch: Integer; X1: Integer; Y1: Integer; X2: Integer; Y2: Integer; Color: Word);
+
+procedure Ex_OKGR_Line_DrawClip_WORD(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X1: Integer;
+    Y1: Integer;
+    X2: Integer;
+    Y2: Integer;
+    Color: Word;
+    const Clip: TRect
+);
+
+procedure Ex_OKGR_FillTrapezium_DWORD(
+    Pixels: Pointer;
+    Pitch: Integer;
+    X1: Integer;
+    X2: Integer;
+    Y1: Integer;
+    X3: Integer;
+    X4: Integer;
+    Y2: Integer;
+    Color: Cardinal;
+    const Clip: TRect
+);
+
+procedure Ex_OKGF_Rescale(
+    Dest: Pointer;
+    Width: Integer;
+    Height: Integer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourceWidth: Integer;
+    SourceHeight: Integer;
+    SourcePitch: Integer;
+    BytesPerPixel: Integer;
+    Filter: Integer
+);
+
+procedure Ex_OKGR_F5_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure Ex_OKGR_F6_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+
+procedure ApplyProcessAffinity;
+
+procedure CheckRuntimeWatchdog;
+
+procedure InitializePlatformRuntimeAndMainWindow;
+
+procedure LoadLanguageAndPackages;
+
+procedure LoadSelectedModInstallBlocks;
+
+procedure ResetInstalledPackageState;
+
+procedure FinalizePlatformRuntime;
+
+function HasWow64Support: Boolean;
+
+procedure ShowAndFocusMainWindow;
+
+procedure LoadDatConfigAndModOverrides;
+
+procedure FreeDatConfigRoots;
+
+procedure InitializeRuntimeAndSettings;
+
+procedure FinalizeRuntimeAndSettings;
+
+procedure EnumerateAndSelectDisplayModes;
+
+function GetNormalGameLayoutSize: TPoint;
+
+function GetMobileHudLayoutSize: TPoint;
+
+procedure InitializeGameRenderer;
+
+procedure ResetGameRenderer;
+
+procedure FreeRenderBuffers;
+
+procedure ApplyGammaRamp(Brightness: Single; Contrast: Single);
+
+function GR_WinMessage(Callback: TWindowMessageCallbackGR): Integer;
+
+function ApplyPendingDisplayChange: Boolean;
+
+function MainWindowProc(Window: Cardinal; Message: Cardinal; WParam: Cardinal; LParam: Integer): Integer; stdcall;
+
+function BeginFramePresentation(Tick: Cardinal): Boolean;
+
+procedure PresentFrameIfDue;
+
+procedure PresentScreenBuffer;
+
+procedure DrawOffscreenTexture;
+
+procedure CaptureScreenBackground(ApplyEffects: Boolean);
+
+procedure CaptureSavePreview;
+
+procedure FreeSavePreviewBuffers;
+
+procedure CopyBgraToRgb24(Dest: Pointer; DestPitch: Integer; Source: Pointer; SourcePitch: Integer; Width: Integer; Height: Integer);
+
+procedure DrawBitmapTo565(
+    Dest: Pointer; Pitch, X, Y: Integer; Source: TGraphBufGR; const Clip: TRect; HalfAlpha: Boolean = False
+);
+
+procedure ExpandPaletteToBgra(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Width: Cardinal;
+    Height: Cardinal;
+    Source: Pointer;
+    SourcePitch: Integer;
+    Palette: Pointer
+);
+
+function IsVirtualKeyDown(Key: Integer): Boolean;
+
+function LookupLocalizedTextByKey(const Path: WideString): WideString;
+
+function LookupLocalizedTextOrEmpty(const Path: WideString): WideString;
+
+function GiResourceVariant: Integer;
+
+function GiResourceSuffix: WideString;
+
+function GiScalePixels(Value: Integer): Integer;
+
+function GiScalePixelsEx(Value: Integer; AlternateValue: Integer): Integer;
+
+procedure WriteTextFileThreadSafe(FileName: AnsiString; Text: AnsiString);
+
+function IsInstallFeatureEnabled(const Path: WideString): Boolean;
+
+function AddCursorUnit: TCursorUnit;
+
+procedure RemoveCursorUnit(Cursor: TCursorUnit);
+
+function FindCursorByName(const Name: WideString): TCursorUnit;
+
+procedure PostMouseMoveMessage;
+
+function MeasureCpuClockMHz: Double;
+
+{$IFDEF MSWINDOWS}
+function ReadRegistryText(Root: PtrUInt; KeyPath: WideString; ValueName: WideString; DefaultValue: WideString): WideString;
+
+{$ENDIF}
+
+procedure RaiseWideMessage(const Message: WideString);
+
+function FormatUnixDateTime(Value: Cardinal): WideString;
+
+procedure LoadInformationColorTags;
+
+function GetStyleColorGI(StyleName: WideString; DefaultRed: Integer; DefaultGreen: Integer; DefaultBlue: Integer): Cardinal;
+
+function GetStyleColorTagGI(StyleName: WideString; DefaultRed: Integer; DefaultGreen: Integer; DefaultBlue: Integer): WideString;
+
+function GetGameUserDirectory: WideString;
+
+function ComputeMachineFingerprintCRC: Cardinal;
+
+function GetClipboardWideText: WideString;
+
+procedure SetClipboardWideText(Text: WideString);
+
+implementation
+
+uses
+  GameDiagnostics,
+  GameAudio,
+  aSaveLoad,
+  aScript,
+{$IFDEF NATIVE_SCRIPT_MODS}
+  NativeScriptLibrary,
+  NativeModRuntime,
+{$ENDIF}
+  ThreadCalc,
+  fStarMap,
+  GameInput,
+  SDL2,
+  GI_Main,
+  aPacket,
+  DateUtils,
+  Robot,
+  GI_MessageLoop,
+  EC_Mem,
+  GR_DX,
+  Globals,
+  aMyFunction,
+  MessageText,
+  GlobalsV,
+  Math,
+  GameWindow,
+{$IFDEF MSWINDOWS}
+  Registry,
+{$ENDIF}
+  SysUtils;
+
+var
+  DebugTextFileLock: TRTLCriticalSection;
+  LastWindowMessageTick: Cardinal;
+  MessageIdle: Boolean;
+  PendingDisplayChange: Boolean;
+  LastDisplayChangeTick: Cardinal;
+  NormalGameLayoutSize, MobileHudLayoutSize: TPoint;
+
+{$I-}
+
+procedure LogMemoryUsage;
+var
+  Status: TMemoryStatusEx;
+  Heap: TFPCHeapStatus;
+begin
+  Status.Length := SizeOf(Status);
+  QueryGameMemory(Status);
+  LogGameMessage(
+      gllWarning,
+      'memory',
+      'Physical memory: total='
+          + IntToStr(Status.TotalPhys shr 20)
+          + ' MiB; available estimate='
+          + IntToStr(Status.AvailPhys shr 20)
+          + ' MiB'
+  );
+{$IFDEF MSWINDOWS}
+  LogGameMessage(
+      gllWarning,
+      'memory',
+      'Virtual address space: total='
+          + IntToStr(Status.TotalVirtual shr 20)
+          + ' MiB; available='
+          + IntToStr(Status.AvailVirtual shr 20)
+          + ' MiB'
+  );
+{$ELSE}
+  Heap := GetFPCHeapStatus;
+  LogGameMessage(
+      gllWarning,
+      'memory',
+      'Pascal heap: reserved='
+          + IntToStr(QWord(Heap.CurrHeapSize) shr 20)
+          + ' MiB; used='
+          + IntToStr(QWord(Heap.CurrHeapUsed) shr 20)
+          + ' MiB'
+  );
+{$ENDIF}
+  if GlobalCache <> nil then
+    LogGameMessage(gllWarning, 'memory', 'Resource cache resident=' + IntToStr(GlobalCache.ResidentBytes shr 10) + ' KiB');
+  LogGameMessage(gllWarning, 'memory', 'Texture cache resident=' + IntToStr(Int64(ResidentTextureBytes shr 10)) + ' KiB');
+end;
+
+constructor TCCInterface.Create;
+begin
+  inherited Create;
+  Lock := TCriticalSection.Create;
+  Randomize;
+  Buffer := TBufEC.Create;
+  CommitSnapshot(CreateEmptySnapshot);
+end;
+
+destructor TCCInterface.Destroy;
+begin
+  Lock.Free;
+  Buffer.Free;
+  ClearSnapshots;
+  inherited Destroy;
+end;
+
+procedure TCCInterface.Reset;
+begin
+  Lock.Enter;
+  Buffer.Clear;
+  ClearSnapshots;
+  CommitSnapshot(CreateEmptySnapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetSnapshot: PCCSnapshot;
+var
+  Entry: PCCSnapshot;
+begin
+  Entry := SnapshotHead;
+  while (Entry.Prev = nil) or (Entry.Next.Prev = Entry) do
+    Entry := Entry.Next;
+  Result := Entry.Next;
+end;
+
+function TCCInterface.CreateDecoy: PCCSnapshot;
+begin
+  New(Result);
+  Result.ResourceChecksumFailed := Random(11) > 9;
+  Result.TamperDetected := Random(11) > 8;
+  Result.Flag0A := Random(11) > 9;
+  Result.ProtectedStateXorSeed := Random(2000000000);
+  Result.Value10 := Random(1000);
+  Result.IntegrityStatus := Random(1000);
+  Result.IntegrityError := Ord(Random(11) > 8) * Random(1000);
+  Result.IntegrityChecksum := Random(2000000000);
+  Result.IntegrityChecksum1 := Random(2000000000);
+  Result.IntegrityChecksum2 := Random(2000000000);
+  Result.EncodedCheatPoints := Random(2000000000);
+  Result.EditableStateApplied := Random(11) > 9;
+end;
+
+function TCCInterface.CreateEmptySnapshot: PCCSnapshot;
+begin
+  New(Result);
+  Result.ResourceChecksumFailed := False;
+  Result.TamperDetected := False;
+  Result.Flag0A := False;
+  Result.ProtectedStateXorSeed := 0;
+  Result.Value10 := 0;
+  Result.IntegrityStatus := 0;
+  Result.IntegrityError := 0;
+  Result.IntegrityChecksum := 0;
+  Result.IntegrityChecksum1 := 0;
+  Result.IntegrityChecksum2 := 0;
+  Result.EncodedCheatPoints := 0;
+  Result.EditableStateApplied := False;
+end;
+
+function TCCInterface.CopySnapshot(Source: PCCSnapshot): PCCSnapshot;
+begin
+  New(Result);
+  Result.ResourceChecksumFailed := Source.ResourceChecksumFailed;
+  Result.TamperDetected := Source.TamperDetected;
+  Result.Flag0A := Source.Flag0A;
+  Result.ProtectedStateXorSeed := Source.ProtectedStateXorSeed;
+  Result.Value10 := Source.Value10;
+  Result.IntegrityStatus := Source.IntegrityStatus;
+  Result.IntegrityError := Source.IntegrityError;
+  Result.IntegrityChecksum := Source.IntegrityChecksum;
+  Result.IntegrityChecksum1 := Source.IntegrityChecksum1;
+  Result.IntegrityChecksum2 := Source.IntegrityChecksum2;
+  Result.EncodedCheatPoints := Source.EncodedCheatPoints;
+  Result.EditableStateApplied := Source.EditableStateApplied;
+end;
+
+procedure TCCInterface.CommitSnapshot(Snapshot: PCCSnapshot);
+var
+  RingCount, PrefixCount, OldPrefixCount: Integer;
+  Entry, Added: PCCSnapshot;
+begin
+  OldPrefixCount := 0;
+  if SnapshotHead <> nil then
+  begin
+    Entry := GetSnapshot;
+    Added := SnapshotHead;
+    while Entry <> Added do
+    begin
+      Inc(OldPrefixCount);
+      Added := Added.Next;
+    end;
+  end;
+  RingCount := Random(3) + 3;
+  PrefixCount := Random(3) + 3;
+  while PrefixCount = OldPrefixCount do
+    PrefixCount := Random(3) + 3;
+  Entry := Snapshot;
+  Added := nil;
+  while RingCount > 0 do
+  begin
+    Dec(RingCount);
+    Added := CreateDecoy;
+    Added.Next := Entry;
+    Entry.Prev := Added;
+    Entry := Added;
+  end;
+  Added.Prev := Snapshot;
+  Snapshot.Next := Added;
+  Entry := Snapshot;
+  while PrefixCount > 0 do
+  begin
+    Dec(PrefixCount);
+    Added := CreateDecoy;
+    Added.Next := Entry;
+    Entry.Prev := Added;
+    Entry := Added;
+  end;
+  Added.Prev := nil;
+  if SnapshotHead <> nil then
+    ClearSnapshots;
+  SnapshotHead := Added;
+end;
+
+procedure TCCInterface.ClearSnapshots;
+var
+  Snapshot, Entry, Next: PCCSnapshot;
+begin
+  Snapshot := GetSnapshot;
+  SnapshotHead := nil;
+  Entry := Snapshot.Next;
+  while Entry <> Snapshot do
+  begin
+    Next := Entry.Next;
+    Dispose(Entry);
+    Entry := Next;
+  end;
+  while Entry <> nil do
+  begin
+    Next := Entry.Prev;
+    Dispose(Entry);
+    Entry := Next;
+  end;
+end;
+
+function TCCInterface.GetResourceChecksumFailed: Boolean;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.ResourceChecksumFailed;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetResourceChecksumFailed(Value: Boolean);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.ResourceChecksumFailed := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetTamperDetected: Boolean;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.TamperDetected;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetTamperDetected(Value: Boolean);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.TamperDetected := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetFlag0A: Boolean;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.Flag0A;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetFlag0A(Value: Boolean);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.Flag0A := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetEditableStateApplied: Boolean;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.EditableStateApplied;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetEditableStateApplied(Value: Boolean);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.EditableStateApplied := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetProtectedStateXorSeed: Integer;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.ProtectedStateXorSeed;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetProtectedStateXorSeed(Value: Integer);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.ProtectedStateXorSeed := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetValue10: Integer;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.Value10;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetValue10(Value: Integer);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.Value10 := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetIntegrityStatus: Integer;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.IntegrityStatus;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetIntegrityStatus(Value: Integer);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.IntegrityStatus := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetIntegrityError: Integer;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.IntegrityError;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetIntegrityError(Value: Integer);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.IntegrityError := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetIntegrityChecksum: Cardinal;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.IntegrityChecksum;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetIntegrityChecksum(Value: Cardinal);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.IntegrityChecksum := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetIntegrityChecksum1: Cardinal;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.IntegrityChecksum1;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetIntegrityChecksum1(Value: Cardinal);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.IntegrityChecksum1 := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetIntegrityChecksum2: Cardinal;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.IntegrityChecksum2;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetIntegrityChecksum2(Value: Cardinal);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.IntegrityChecksum2 := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function TCCInterface.GetEncodedCheatPoints: Integer;
+begin
+  Lock.Enter;
+  Result := GetSnapshot.EncodedCheatPoints;
+  Lock.Leave;
+end;
+
+procedure TCCInterface.SetEncodedCheatPoints(Value: Integer);
+var
+  Snapshot: PCCSnapshot;
+begin
+  Lock.Enter;
+  Snapshot := CopySnapshot(GetSnapshot);
+  Snapshot.EncodedCheatPoints := Value;
+  CommitSnapshot(Snapshot);
+  Lock.Leave;
+end;
+
+function Ex_OKGF_MulTable256x256: Pointer;
+begin
+  try
+    Result := OKGF_MulTable256x256;
+  except
+    AddCurrentGameExceptionContext('OKGF_MulTable256x256');
+    raise;
+  end;
+end;
+
+function BeginImageRead(Source: Pointer; SourceSize: Integer; out Width, Height: Integer): POkgfReadContext;
+begin
+  try
+    Result := OKGF_ReadStart_Buf(Source, SourceSize, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGF_ReadStart_Buf');
+    raise;
+  end;
+end;
+
+function ReadImagePixels(
+    Context: POkgfReadContext;
+    Pixels: Pointer;
+    PitchBytes: Integer;
+    RedMask, GreenMask, BlueMask, AlphaMask: Cardinal;
+    BytesPerPixel: Integer
+): Integer;
+begin
+  try
+    Result := OKGF_Read(Context, Pixels, PitchBytes, RedMask, GreenMask, BlueMask, AlphaMask, BytesPerPixel);
+  except
+    AddCurrentGameExceptionContext('OKGF_Read');
+    raise;
+  end;
+end;
+
+function BeginIndexedImageRead(
+    Source: Pointer;
+    SourceSize: Integer;
+    out Width, Height, PaletteCount, BytesPerPixel: Integer
+): POkgfReadContext;
+begin
+  try
+    Result := OKGF_ReadStartPal_Buf(Source, SourceSize, Width, Height, PaletteCount, BytesPerPixel);
+  except
+    AddCurrentGameExceptionContext('OKGF_ReadStartPal_Buf');
+    raise;
+  end;
+end;
+
+function ReadIndexedImagePixels(Context: POkgfReadContext; Pixels: Pointer; PitchBytes: Integer; Palette: PColorRGBA): Integer;
+begin
+  try
+    Result := OKGF_ReadPal(Context, Pixels, PitchBytes, Palette);
+  except
+    AddCurrentGameExceptionContext('OKGF_ReadPal');
+    raise;
+  end;
+end;
+
+function WritePngFile(const FileName: UnicodeString; Pixels: Pointer; PitchBytes, Width, Height, HasAlpha, SwapRedBlue: Integer): Integer;
+var
+  NativeName: AnsiString;
+begin
+  // OKGF uses fopen: translate OS paths here, including recorded BMP frames.
+{$IFDEF MSWINDOWS}
+  NativeName := AnsiString(NativeGamePath(FileName));
+{$ELSE}
+  NativeName := UTF8Encode(NativeGamePath(FileName));
+{$ENDIF}
+  try
+    Result := OKGF_Write_PNG_File(PAnsiChar(NativeName), Pixels, PitchBytes, Width, Height, HasAlpha, SwapRedBlue);
+  except
+    AddCurrentGameExceptionContext('OKGF_Write_PNG_File');
+    raise;
+  end;
+end;
+
+function WriteBmpFile(
+    const FileName: UnicodeString;
+    Pixels: Pointer;
+    PitchBytes, BitsPerPixel: Integer;
+    RedMask, GreenMask, BlueMask, AlphaMask: Cardinal;
+    Width, Height: Integer
+): Integer;
+var
+  NativeName: AnsiString;
+begin
+  // OKGF uses fopen: translate OS paths here, including recorded BMP frames.
+{$IFDEF MSWINDOWS}
+  NativeName := AnsiString(NativeGamePath(FileName));
+{$ELSE}
+  NativeName := UTF8Encode(NativeGamePath(FileName));
+{$ENDIF}
+  try
+    Result :=
+        OKGF_Write_BMP_File(
+            PAnsiChar(NativeName),
+            Pixels,
+            PitchBytes,
+            BitsPerPixel,
+            RedMask,
+            GreenMask,
+            BlueMask,
+            AlphaMask,
+            Width,
+            Height
+        );
+  except
+    AddCurrentGameExceptionContext('OKGF_Write_BMP_File');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_AlphaBuf_Draw_RGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaBuf_Draw_RGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_TransAlphaBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_TransAlphaBuf_Draw_RGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransAlphaBuf_Draw_RGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaIndexed_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_AlphaIndexed_Draw_RGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaIndexed_Draw_RGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaIndexed_AlphaDraw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_AlphaIndexed_AlphaDraw_RGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaIndexed_AlphaDraw_RGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_TransBuf_Draw_RGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_TransBuf_Draw_RGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransBuf_Draw_RGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_TransBuf_DrawClip_WORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
+begin
+  try
+    OKGR_TransBuf_DrawClip_WORD(Dest, Pitch, X, Y, Source, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransBuf_DrawClip_WORD');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_TransBuf_BuildFromRGBA_16(Source: Pointer; Pitch, Width, Height: Integer; Dest: Pointer): Integer;
+begin
+  try
+    Result := OKGR_TransBuf_BuildFromRGBA_16(Source, Pitch, Width, Height, Dest);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransBuf_BuildFromRGBA_16');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_TransAlphaBuf_DrawClip_WORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
+begin
+  try
+    OKGR_TransAlphaBuf_DrawClip_WORD(Dest, Pitch, X, Y, Source, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransAlphaBuf_DrawClip_WORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaBuf_DrawClip_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
+begin
+  try
+    OKGR_AlphaBuf_DrawClip_16(Dest, Pitch, X, Y, Source, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaBuf_DrawClip_16');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_TransAlphaBuf_BuildFromRGBA_16(Source: Pointer; Pitch, Width, Height: Integer; Dest: Pointer): Integer;
+begin
+  try
+    Result := OKGR_TransAlphaBuf_BuildFromRGBA_16(Source, Pitch, Width, Height, Dest);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransAlphaBuf_BuildFromRGBA_16');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_AlphaBuf_BuildFromRGBA(Source: Pointer; Pitch, Width, Height: Integer; Dest: Pointer): Integer;
+begin
+  try
+    Result := OKGR_AlphaBuf_BuildFromRGBA(Source, Pitch, Width, Height, Dest);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaBuf_BuildFromRGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaSimpleBuf_Draw_16(
+    Dest: Pointer;
+    DestPitch, DestX, DestY: Integer;
+    Source: Pointer;
+    SourcePitch, SourceX, SourceY, Width, Height: Integer
+);
+begin
+  try
+    OKGR_AlphaSimpleBuf_Draw_16(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaSimpleBuf_Draw_16');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_MaskBuf_DrawClip_DWORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; Color: Cardinal; const Clip: TRect);
+begin
+  try
+    OKGR_MaskBuf_DrawClip_DWORD(Dest, Pitch, X, Y, Source, Color, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_MaskBuf_DrawClip_DWORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_TransBuf_FillAlphaClip_RGBA(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect; Color: Cardinal);
+begin
+  try
+    OKGR_TransBuf_FillAlphaClip_RGBA(Dest, Pitch, X, Y, Source, Clip, Color);
+  except
+    AddCurrentGameExceptionContext('OKGR_TransBuf_FillAlphaClip_RGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaIndexed_CopyDrawClip_WORD(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
+begin
+  try
+    OKGR_AlphaIndexed_CopyDrawClip_WORD(Dest, Pitch, X, Y, Source, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaIndexed_CopyDrawClip_WORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_AlphaIndexed_AlphaDrawClip_16(Dest: Pointer; Pitch, X, Y: Integer; Source: Pointer; const Clip: TRect);
+begin
+  try
+    OKGR_AlphaIndexed_AlphaDrawClip_16(Dest, Pitch, X, Y, Source, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_AlphaIndexed_AlphaDrawClip_16');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_RotateBuf_Build(Width, Height, SourceWidth, SourceHeight, CenterX, CenterY: Integer): Pointer;
+begin
+  try
+    Result := OKGR_RotateBuf_Build(Width, Height, SourceWidth, SourceHeight, CenterX, CenterY);
+  except
+    AddCurrentGameExceptionContext('OKGR_RotateBuf_Build');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_RotateBuf_Free(Buffer: Pointer);
+begin
+  try
+    OKGR_RotateBuf_Free(Buffer);
+  except
+    AddCurrentGameExceptionContext('OKGR_RotateBuf_Free');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_RotateBuf_Size(X, Y: Integer; Angle: Byte; RotationMap: Pointer; var Bounds: TRect);
+begin
+  try
+    OKGR_RotateBuf_Size(X, Y, Angle, RotationMap, Bounds);
+  except
+    AddCurrentGameExceptionContext('OKGR_RotateBuf_Size');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_RotateBuf_Draw_BYTE(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Source: Pointer;
+    SourcePitch, Width, Height: Integer;
+    Angle: Byte;
+    RotationMap: Pointer
+);
+begin
+  try
+    OKGR_RotateBuf_Draw_BYTE(Dest, DestPitch, Source, SourcePitch, Width, Height, Angle, RotationMap);
+  except
+    AddCurrentGameExceptionContext('OKGR_RotateBuf_Draw_BYTE');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_LightBuf_Create(Width, Height: Integer): Pointer;
+begin
+  try
+    Result := OKGR_LightBuf_Create(Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGR_LightBuf_Create');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_LightBuf_Destroy(Buffer: Pointer);
+begin
+  try
+    OKGR_LightBuf_Destroy(Buffer);
+  except
+    AddCurrentGameExceptionContext('OKGR_LightBuf_Destroy');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_LightBuf_SetSme(Buffer: Pointer; X, Y: Integer);
+begin
+  try
+    OKGR_LightBuf_SetSme(Buffer, X, Y);
+  except
+    AddCurrentGameExceptionContext('OKGR_LightBuf_SetSme');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_LightBuf_Init(Buffer: Pointer; Value: Byte);
+begin
+  try
+    OKGR_LightBuf_Init(Buffer, Value);
+  except
+    AddCurrentGameExceptionContext('OKGR_LightBuf_Init');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_LightBuf_LoadFromPalBuf(Buffer, Source: Pointer; Width, Height, Pitch: Integer; Palette: PColorRGBA);
+begin
+  try
+    OKGR_LightBuf_LoadFromPalBuf(Buffer, Source, Width, Height, Pitch, Palette);
+  except
+    AddCurrentGameExceptionContext('OKGR_LightBuf_LoadFromPalBuf');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_LightBuf_Rotate(Dest, Source, RotationMap: Pointer; Angle: Byte);
+begin
+  try
+    OKGR_LightBuf_Rotate(Dest, Source, RotationMap, Angle);
+  except
+    AddCurrentGameExceptionContext('OKGR_LightBuf_Rotate');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_Planet2_TemplBuild(Source: Pointer; Pitch, Height, TextureWidth, TextureHeight: Integer; var ByteCount: Integer): Pointer;
+begin
+  try
+    Result := OKGR_Planet2_TemplBuild(Source, Pitch, Height, TextureWidth, TextureHeight, ByteCount);
+  except
+    AddCurrentGameExceptionContext('OKGR_Planet2_TemplBuild');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_Planet2_TemplDel(TemplateData: Pointer): Integer;
+begin
+  try
+    OKGR_Planet2_TemplDel(TemplateData);
+    Result := 0;
+  except
+    AddCurrentGameExceptionContext('OKGR_Planet2_TemplDel');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Planet2_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData, Source: Pointer;
+    SourcePitch, WidthMask, MapOffset: Integer;
+    LightBuffer, Palette: Pointer;
+    X, Y: Integer
+);
+begin
+  try
+    OKGR_Planet2_DrawAndLight_32(Dest, DestPitch, TemplateData, Source, SourcePitch, WidthMask, MapOffset, LightBuffer, Palette, X, Y);
+  except
+    AddCurrentGameExceptionContext('OKGR_Planet2_DrawAndLight_32');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Planet3_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData, Source: Pointer;
+    SourcePitch, WidthMask, MapOffset: Integer;
+    LightBuffer, Palette: Pointer;
+    X, Y: Integer
+);
+begin
+  try
+    OKGR_Planet3_DrawAndLight_32(Dest, DestPitch, TemplateData, Source, SourcePitch, WidthMask, MapOffset, LightBuffer, Palette, X, Y);
+  except
+    AddCurrentGameExceptionContext('OKGR_Planet3_DrawAndLight_32');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Planet4_DrawAndLight_32(
+    Dest: Pointer;
+    DestPitch: Integer;
+    TemplateData, Source: Pointer;
+    SourcePitch, WidthMask, MapOffset: Integer;
+    LightBuffer, Palette: Pointer;
+    X, Y: Integer
+);
+begin
+  try
+    OKGR_Planet4_DrawAndLight_32(Dest, DestPitch, TemplateData, Source, SourcePitch, WidthMask, MapOffset, LightBuffer, Palette, X, Y);
+  except
+    AddCurrentGameExceptionContext('OKGR_Planet4_DrawAndLight_32');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Copy_XY_XY_WORD(
+    Dest: Pointer;
+    DestPitch, DestX, DestY: Integer;
+    Source: Pointer;
+    SourcePitch, SourceX, SourceY, Width, Height: Integer
+);
+begin
+  try
+    OKGR_Copy_XY_XY_WORD(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGR_Copy_XY_XY_WORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_HACopy_XY_XY_16(
+    Dest: Pointer;
+    DestPitch, DestX, DestY: Integer;
+    Source: Pointer;
+    SourcePitch, SourceX, SourceY, Width, Height: Integer
+);
+begin
+  try
+    OKGR_HACopy_XY_XY_16(Dest, DestPitch, DestX, DestY, Source, SourcePitch, SourceX, SourceY, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGR_HACopy_XY_XY_16');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGF_ConvertRGBto565(Source, Dest: Pointer; Pitch, Width, Height: Integer);
+begin
+  try
+    OKGF_ConvertRGBto565(Source, Dest, Pitch, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGF_ConvertRGBto565');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGF_Convert565toBGRA(Source: Pointer; SourcePitch: Integer; Dest: Pointer; DestPitch, Width, Height: Integer);
+begin
+  try
+    OKGF_Convert565toBGRA(Source, SourcePitch, Dest, DestPitch, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGF_Convert565toBGRA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_ShrLightMask_16(Dest: Pointer; DestPitch: Integer; Source: Pointer; SourcePitch, Width, Height: Integer);
+begin
+  try
+    OKGR_ShrLightMask_16(Dest, DestPitch, Source, SourcePitch, Width, Height);
+  except
+    AddCurrentGameExceptionContext('OKGR_ShrLightMask_16');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Circle_DrawClip_BYTE(Pixels: Pointer; Pitch, X, Y, Radius: Integer; Color: Byte; const Clip: TRect);
+begin
+  try
+    OKGR_Circle_DrawClip_BYTE(Pixels, Pitch, X, Y, Radius, Color, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_Circle_DrawClip_BYTE');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Circle_DrawFillClip_BYTE(Pixels: Pointer; Pitch, X, Y, Radius: Integer; Color: Byte; const Clip: TRect);
+begin
+  try
+    OKGR_Circle_DrawFillClip_BYTE(Pixels, Pitch, X, Y, Radius, Color, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_Circle_DrawFillClip_BYTE');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_Line_Clip(var X1, Y1, X2, Y2: Integer; const Clip: TRect): Integer;
+begin
+  try
+    Result := OKGR_Line_Clip(X1, Y1, X2, Y2, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_Line_Clip');
+    raise;
+  end;
+end;
+
+function Ex_OKGR_LineColor_Clip(
+    var X1, Y1: Integer;
+    var Color1: Cardinal;
+    var X2, Y2: Integer;
+    var Color2: Cardinal;
+    const Clip: TRect
+): Integer;
+begin
+  try
+    Result := OKGR_LineColor_Clip(X1, Y1, Color1, X2, Y2, Color2, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_LineColor_Clip');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Line_Draw_WORD(Pixels: Pointer; Pitch, X1, Y1, X2, Y2: Integer; Color: Word);
+begin
+  try
+    OKGR_Line_Draw_WORD(Pixels, Pitch, X1, Y1, X2, Y2, Color);
+  except
+    AddCurrentGameExceptionContext('OKGR_Line_Draw_WORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_Line_DrawClip_WORD(Pixels: Pointer; Pitch, X1, Y1, X2, Y2: Integer; Color: Word; const Clip: TRect);
+begin
+  try
+    OKGR_Line_DrawClip_WORD(Pixels, Pitch, X1, Y1, X2, Y2, Color, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_Line_DrawClip_WORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_FillTrapezium_DWORD(Pixels: Pointer; Pitch, X1, X2, Y1, X3, X4, Y2: Integer; Color: Cardinal; const Clip: TRect);
+begin
+  try
+    OKGR_FillTrapezium_DWORD(Pixels, Pitch, X1, X2, Y1, X3, X4, Y2, Color, Clip);
+  except
+    AddCurrentGameExceptionContext('OKGR_FillTrapezium_DWORD');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGF_Rescale(
+    Dest: Pointer;
+    Width, Height, DestPitch: Integer;
+    Source: Pointer;
+    SourceWidth, SourceHeight, SourcePitch, BytesPerPixel, Filter: Integer
+);
+begin
+  try
+    OKGF_Rescale(Dest, Width, Height, DestPitch, Source, SourceWidth, SourceHeight, SourcePitch, BytesPerPixel, Filter);
+  except
+    AddCurrentGameExceptionContext('OKGF_Rescale');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_F5_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_F5_DrawRGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_F5_DrawRGBA');
+    raise;
+  end;
+end;
+
+procedure Ex_OKGR_F6_DrawRGBA(Dest: Pointer; Pitch: Integer; Source: Pointer);
+begin
+  try
+    OKGR_F6_DrawRGBA(Dest, Pitch, Source);
+  except
+    AddCurrentGameExceptionContext('OKGR_F6_DrawRGBA');
+    raise;
+  end;
+end;
+
+procedure ApplyProcessAffinity;
+{$IFDEF MSWINDOWS}
+var
+  Mask: PtrUInt;
+begin
+  Mask := 1;
+  if MultiThreadEnabled then
+  begin
+    while SetProcessAffinityMask(GetCurrentProcess, Mask) do
+      Mask := (Mask shl 1) or 1;
+    Exit;
+  end;
+  SetProcessAffinityMask(GetCurrentProcess, Mask);
+end;
+{$ELSE}
+begin
+  // FPC workers are scheduled by the host OS; no process-wide CPU pinning.
+end;
+{$ENDIF}
+
+procedure CheckRuntimeWatchdog;
+begin
+  // The original jumped into generated x86 bytes to crash on watchdog failure.
+  // Report the same fatal condition without executing data as machine code.
+  if (RuntimeWatchdog <> nil) and not RuntimeWatchdog.IsRunning then
+    raise EWorkerFailure.Create('Runtime watchdog stopped');
+end;
+
+procedure InitializePlatformRuntimeAndMainWindow;
+begin
+  InitializeGameVideo;
+  DirectSoundCreate := CreateGameSound;
+  DirectSoundEnumerate := EnumerateGameSound;
+  DebugCommandMessage := $C000;
+  CopyGameFile('#ship_c.dbf', '#ship.dbf');
+  LogGameMessage(gllInfo, 'startup', 'Game data compatibility version=' + GameVersionText);
+  PerformanceCounterFrequency := SDL_GetPerformanceFrequency;
+  if not InitializePackageCollection then
+    raise Exception.Create('Error while initializing package files');
+  // The UI uses this as an identity token. SDL owns the actual native window.
+  MainWindowHandle := 1;
+  InstallConfig := TBlockParEC.Create;
+  InstallConfig.LoadFromTextFileWithEncodingProbe('install.txt', False);
+  QuestMessages := TQuestMessages.Create;
+end;
+
+procedure LoadLanguageAndPackages;
+begin
+  if RequestedLanguage <> '' then
+  begin
+    if not FileExists(NativeGamePath('install_' + RequestedLanguage + '.txt')) then
+    begin
+      LogGameMessage(gllWarning, 'language', 'Requested language unavailable: ' + RequestedLanguage);
+      RequestedLanguage := '';
+    end
+    else
+      SelectedLanguage := RequestedLanguage;
+  end;
+  if SelectedLanguage <> '' then
+    if not FileExists(NativeGamePath('install_' + SelectedLanguage + '.txt')) then
+    begin
+      LogGameMessage(gllInfo, 'language', 'Language ' + SelectedLanguage + ' unavailable; using russian');
+      SelectedLanguage := 'russian';
+    end;
+  if SelectedLanguage = '' then
+    SelectedLanguage := 'russian';
+  // Keep the else: DCC32 emits the native jump at $4CBAB6 after the raise.
+  if not FileExists(NativeGamePath('install_' + SelectedLanguage + '.txt')) then
+    raise Exception.Create('Missing language installation file: install_' + SelectedLanguage + '.txt')
+  else
+  begin
+    LanguageInstallConfig := TBlockParEC.Create;
+    LanguageInstallConfig.LoadFromTextFileWithEncodingProbe(PWideChar('install_' + SelectedLanguage + '.txt'), False);
+  end;
+  ModInstallConfigs := TList.Create;
+  ModLanguageInstallConfigs := TList.Create;
+  LoadSelectedModInstallBlocks;
+  if not LoadConfiguredPackages then
+    raise Exception.Create('Error while openning package files');
+end;
+
+procedure LoadSelectedModInstallBlocks;
+var
+  Index: Integer;
+  ModNames, ModPath: WideString;
+  Block: TBlockParEC;
+begin
+  ModNames := '';
+  if FileExists(NativeGamePath(ModSelectionConfigPath)) then
+  begin
+    Block := TBlockParEC.Create;
+    Block.LoadFromTextFileWithEncodingProbe(ModSelectionConfigPath, False);
+    if Block.CountParams('CurrentMod') > 0 then
+      ModNames := TrimWideString(Block.GetParam('CurrentMod'));
+    SelectedMods := ModNames;
+    SelectedModsDisplaySuffix := ', ' + SelectedMods + ',';
+    Block.Free;
+  end
+  else
+  begin
+    SelectedMods := '';
+    SelectedModsDisplaySuffix := '';
+  end;
+  if SkipModsOnReload then
+    LogGameMessage(gllInfo, 'mods', 'Retrying with mods disabled')
+  else if ModNames <> '' then
+    LogGameMessage(gllInfo, 'mods', 'Active mods: ' + ModNames)
+  else
+    LogGameMessage(gllInfo, 'mods', 'Active mods: none');
+  if not SkipModsOnReload then
+  begin
+    Index := 0;
+    repeat
+      ModPath := TrimWideString(ExtractDelimitedPartW(ModNames, Index, ','));
+      if ModPath <> '' then
+        ModPath := ModPath + '\';
+      if FileExists(NativeGamePath('Mods\' + ModPath + 'Install.txt')) then
+      begin
+        Block := TBlockParEC.Create;
+        ModInstallConfigs.Add(Block);
+        Block.LoadFromTextFileWithEncodingProbe(PWideChar('Mods\' + ModPath + 'Install.txt'), False);
+      end;
+      if FileExists(NativeGamePath('Mods\' + ModPath + 'Install_' + SelectedLanguage + '.txt')) then
+      begin
+        Block := TBlockParEC.Create;
+        ModLanguageInstallConfigs.Add(Block);
+        Block.LoadFromTextFileWithEncodingProbe(PWideChar('Mods\' + ModPath + 'Install_' + SelectedLanguage + '.txt'), False);
+      end;
+      Inc(Index);
+    until Index >= CountDelimitedPartsW(ModNames, ',');
+  end;
+end;
+
+procedure ResetInstalledPackageState;
+var
+  I: Integer;
+begin
+  FinalizePackageCollection;
+  InitializePackageCollection;
+  for I := 0 to ModInstallConfigs.Count - 1 do
+    TObject(ModInstallConfigs[I]).Free;
+  ModInstallConfigs.Clear;
+  for I := 0 to ModLanguageInstallConfigs.Count - 1 do
+    TObject(ModLanguageInstallConfigs[I]).Free;
+  ModLanguageInstallConfigs.Clear;
+end;
+
+procedure FinalizePlatformRuntime;
+begin
+  FreeSavePreviewBuffers;
+  if InstallConfig <> nil then
+  begin
+    InstallConfig.Free;
+    InstallConfig := nil;
+  end;
+  if LanguageInstallConfig <> nil then
+  begin
+    LanguageInstallConfig.Free;
+    LanguageInstallConfig := nil;
+  end;
+  FinalizePackageCollection;
+  // Drop every device-owned image before SDL destroys its renderer.
+  OffscreenTexture := nil;
+  FreeAndNil(GameRenderer);
+  CloseGameWindow;
+  MainWindowHandle := 0;
+end;
+
+function HasWow64Support: Boolean;
+{$IFDEF MSWINDOWS}
+type
+  TGetNativeSystemInfo = procedure(var Info: TSystemInfo); stdcall;
+  TIsWow64Process = function(Process: THandle; var IsWow64: LongBool): LongBool; stdcall;
+var
+  Module: HModule;
+  NativeSystemInfo: TGetNativeSystemInfo;
+  IsWow64Process: TIsWow64Process;
+  Wow64: LongBool;
+  Supported: Boolean;
+  Info: TSystemInfo;
+begin
+  Supported := False;
+  Module := GetModuleHandle('kernel32.dll');
+  NativeSystemInfo := GetProcAddress(Module, 'GetNativeSystemInfo');
+  if Assigned(NativeSystemInfo) then
+  begin
+    NativeSystemInfo(Info);
+    IsWow64Process := GetProcAddress(Module, 'IsWow64Process');
+    if Assigned(IsWow64Process) then
+      if IsWow64Process(GetCurrentProcess, Wow64) then
+        if Wow64 then
+          if GetProcAddress(GetModuleHandle('kernel32.dll'), 'Wow64DisableWow64FsRedirection') <> nil then
+            if GetProcAddress(Module, 'GetSystemWow64DirectoryA') <> nil then
+              if GetProcAddress(GetModuleHandle('advapi32.dll'), 'RegDeleteKeyExA') <> nil then
+                Supported := True;
+  end
+  else
+    GetSystemInfo(Info);
+  Result := Supported;
+end;
+{$ELSE}
+begin
+  Result := False;
+end;
+{$ENDIF}
+
+procedure ApplyMainWindowGeometry;
+var
+  Position: TPoint;
+  Setting: WideString;
+  Bordered: Boolean;
+begin
+  // Window changes preserve the current target, so recover a pending SDL loss
+  // before that handle can be saved and rebound by OpenGameWindow.
+  if GameRenderer <> nil then
+    GameRenderer.PrepareTarget;
+  OpenGameWindow(GameScreenWidth, GameScreenHeight, WindowedModeRequested, VSyncEnabled);
+  if not WindowedModeRequested then
+    Exit;
+  Position.X := SDL_WINDOWPOS_CENTERED or GameDisplayIndex;
+  Position.Y := Position.X;
+  if UserSettingsConfig.CountParams('OverrideWindowPosition') > 0 then
+  begin
+    Setting := TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('OverrideWindowPosition'));
+    Position.X := ExtractSignedDigitsToIntW(ExtractDelimitedPartW(Setting, 0, ','));
+    Position.Y := ExtractSignedDigitsToIntW(ExtractDelimitedPartW(Setting, 1, ','));
+  end;
+  Bordered :=
+      (UserSettingsConfig.CountParams('ShowCaption') = 0)
+          or ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('ShowCaption')));
+  SDL_SetWindowPosition(GameSDLWindow, Position.X, Position.Y);
+  SDL_SetWindowBordered(GameSDLWindow, Ord(Bordered));
+  // A saved position may target another monitor or lie outside today's desktop.
+  FitGameWindowToDesktop;
+end;
+
+procedure ShowAndFocusMainWindow;
+begin
+  SDL_RaiseWindow(GameSDLWindow);
+end;
+
+procedure LoadDatConfigAndModOverrides;
+var
+  ModNames, ModPath: WideString;
+  HasOverrides: Boolean;
+  Block: TBlockParEC;
+  Data: TDataEC;
+  Index: Integer;
+
+  procedure LoadBlockDatConfig(
+      Root: TBlockParEC;
+      FileName: WideString
+  ); { An empty tree produces a log warning, not an exception from this wrapper. }
+  begin
+    Root.LoadFromEncryptedDatFile(FileName);
+    if (Root.GetBlockCount <= 0) and (Root.GetParamCount <= 0) then
+      LogGameMessage(gllWarning, 'config', 'Configuration file contains no entries: ' + FileName);
+  end;
+
+  procedure LoadCacheDatConfig(Root: TDataEC; FileName: WideString);
+  begin
+    Root.LoadFromEncryptedDatFile(FileName);
+    if Root.IsEmpty then
+      LogGameMessage(gllWarning, 'config', 'Configuration file contains no entries: ' + FileName);
+  end;
+
+begin
+  MainDataConfig := TBlockParEC.Create;
+  ModNames := '';
+  if not SkipModsOnReload and FileExists(NativeGamePath(ModSelectionConfigPath)) then
+  begin
+    Block := TBlockParEC.Create;
+    Block.LoadFromTextFileWithEncodingProbe(ModSelectionConfigPath, False);
+    if Block.CountParams('CurrentMod') > 0 then
+      ModNames := TrimWideString(Block.GetParamByPath('CurrentMod'));
+    Block.Free;
+  end;
+  HasOverrides := False;
+  LoadBlockDatConfig(MainDataConfig, 'CFG\Main.dat');
+  Index := 0;
+  if not SkipModsOnReload then
+  begin
+    repeat
+      ModPath := TrimWideString(ExtractDelimitedPartW(ModNames, Index, ','));
+      if ModPath <> '' then
+        ModPath := ModPath + '\';
+      if FileExists(NativeGamePath('Mods\' + ModPath + 'CFG\Main.dat')) then
+      begin
+        HasOverrides := True;
+        Block := TBlockParEC.Create;
+        LoadBlockDatConfig(Block, 'Mods\' + ModPath + 'CFG\Main.dat');
+        MainDataConfig.MergeFrom(Block);
+        Block.Clear;
+        Block.Free;
+      end;
+      Inc(Index);
+    until Index >= CountDelimitedPartsW(ModNames, ',');
+  end;
+  if DumpLoadedConfig then
+    MainDataConfig.SaveTextFile('Main.txt', False, True);
+  LanguageDataConfig := TBlockParEC.Create;
+  LoadBlockDatConfig(LanguageDataConfig, 'CFG\' + LanguageInstallConfig.GetParam('Lang') + '\Lang.dat');
+  Index := 0;
+  if not SkipModsOnReload then
+  begin
+    repeat
+      ModPath := TrimWideString(ExtractDelimitedPartW(ModNames, Index, ','));
+      if ModPath <> '' then
+        ModPath := ModPath + '\';
+      if FileExists(NativeGamePath('Mods\' + ModPath + 'CFG\' + LanguageInstallConfig.GetParam('Lang') + '\Lang.dat')) then
+      begin
+        HasOverrides := True;
+        Block := TBlockParEC.Create;
+        LoadBlockDatConfig(Block, 'Mods\' + ModPath + 'CFG\' + LanguageInstallConfig.GetParam('Lang') + '\Lang.dat');
+        LanguageDataConfig.MergeFrom(Block);
+        Block.Clear;
+        Block.Free;
+      end;
+      Inc(Index);
+    until Index >= CountDelimitedPartsW(ModNames, ',');
+  end;
+  if DumpLoadedConfig then
+    LanguageDataConfig.SaveTextFile('Lang.txt', False, True);
+  CacheDataRoot := TDataEC.Create;
+  LoadCacheDatConfig(CacheDataRoot, 'CFG\CacheData.dat');
+  Index := 0;
+  if not SkipModsOnReload then
+  begin
+    repeat
+      ModPath := TrimWideString(ExtractDelimitedPartW(ModNames, Index, ','));
+      if ModPath <> '' then
+        ModPath := ModPath + '\';
+      if FileExists(NativeGamePath('Mods\' + ModPath + 'CFG\CacheData.dat')) then
+      begin
+        HasOverrides := True;
+        Data := TDataEC.Create;
+        LoadCacheDatConfig(Data, 'Mods\' + ModPath + 'CFG\CacheData.dat');
+        CacheDataRoot.MergeFrom(Data);
+        Data.Free;
+      end;
+      Inc(Index);
+    until Index >= CountDelimitedPartsW(ModNames, ',');
+  end;
+  if DumpLoadedConfig then
+  begin
+    Block := TBlockParEC.Create;
+    CacheDataRoot.WriteToBlock(Block);
+    Block.SaveTextFile('CacheData.txt', False, True);
+    Block.Free;
+  end;
+  if HasOverrides and (ModNames = '') then
+  begin
+    SelectedMods := 'Custom mod';
+    SelectedModsDisplaySuffix := '';
+    LogGameMessage(gllInfo, 'mods', 'Custom configuration overrides are active');
+  end;
+end;
+
+procedure FreeDatConfigRoots;
+begin
+  // Handlers borrow their definitions from MainDataConfig.
+  FreeAndNil(ScriptLibraryCache);
+{$IFDEF NATIVE_SCRIPT_MODS}
+  ResetNativeMods;
+  ConfigureNativeScriptLibraries(nil);
+{$ENDIF}
+  if CacheDataRoot <> nil then
+  begin
+    CacheDataRoot.Free;
+    CacheDataRoot := nil;
+  end;
+  if LanguageDataConfig <> nil then
+  begin
+    LanguageDataConfig.Free;
+    LanguageDataConfig := nil;
+  end;
+  GameDataConfig := nil;
+  if MainDataConfig <> nil then
+  begin
+    MainDataConfig.Free;
+    MainDataConfig := nil;
+  end;
+end;
+
+procedure InitializeRuntimeAndSettings;
+var
+  DetailText, Text, ExtraText: WideString;
+  Block: TBlockParEC;
+  Index, Count: Integer;
+  Cursor: TCursorUnit;
+{$IFDEF MSWINDOWS}
+  Reg: TRegistry;
+{$ENDIF}
+  MemoryStatus: TMemoryStatusEx;
+
+begin
+  FinalizeRuntimeAndSettings;
+{$IFDEF MSWINDOWS}
+  Text := TrimWideString(ReadRegistryText(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion', 'ProductName', ''));
+  ExtraText := ' build ';
+  DetailText := TrimWideString(ReadRegistryText(HKEY_LOCAL_MACHINE, 'SOFTWARE\Microsoft\Windows NT\CurrentVersion', 'CurrentBuild', ''));
+  if ExtractDigitsToIntW(DetailText) >= 22000 then
+    Text := ReplaceAllWideString(Text, 'Windows 10', 'Windows 11');
+  if RunningUnderWine then
+    LogGameMessage(gllInfo, 'config', 'Wine compatibility mode is set to ''' + Text + ExtraText + DetailText + '''')
+  else
+    LogGameMessage(gllInfo, 'config', 'Operating System=' + Text + ExtraText + DetailText);
+  Index := 0;
+  Count := 0;
+  while True do
+  begin
+    Reg := TRegistry.Create;
+    try
+      Reg.RootKey := HKEY_LOCAL_MACHINE;
+      if Reg.KeyExists('HARDWARE\DESCRIPTION\System\CentralProcessor\' + IntToStr(Index)) then
+        Inc(Count)
+      else
+        Break;
+      Inc(Index);
+    finally
+      Reg.Free;
+    end;
+  end;
+  Index := 0;
+  Text :=
+      TrimWideString(
+          ReadRegistryText(
+              HKEY_LOCAL_MACHINE,
+              WideString('HARDWARE\DESCRIPTION\System\CentralProcessor\' + IntToStr(Index)),
+              'Identifier',
+              ''
+          )
+      );
+  ExtraText :=
+      TrimWideString(
+          ReadRegistryText(
+              HKEY_LOCAL_MACHINE,
+              WideString('HARDWARE\DESCRIPTION\System\CentralProcessor\' + IntToStr(Index)),
+              'ProcessorNameString',
+              ''
+          )
+      );
+{$ELSE}
+  LogGameMessage(gllInfo, 'config', 'Operating system: ' + GameOperatingSystemDescription);
+  Count := SDL_GetCPUCount;
+  ExtraText := {$I %FPCTARGETCPU%};
+{$ENDIF}
+  if Count <= 1 then
+    DetailText := ' (1 core)'
+  else
+    DetailText := WideString(' (' + IntToStr(Count) + ' cores)');
+  ProcessorCoreCount := Max(Count, 1);
+  LogGameMessage(gllInfo, 'config', 'Processor=' + ExtraText + DetailText);
+{$IFDEF MSWINDOWS}
+  LogGameMessage(gllInfo, 'config', 'CPU clock estimate=' + IntToStr(Round(MeasureCpuClockMHz)) + ' MHz');
+{$ENDIF}
+  MemoryStatus.Length := SizeOf(MemoryStatus);
+  QueryGameMemory(MemoryStatus);
+  LogGameMessage(
+      gllInfo,
+      'config',
+      'Physical memory: total='
+          + IntToStr(MemoryStatus.TotalPhys div $100000)
+          + ' MiB; available estimate='
+          + IntToStr(MemoryStatus.AvailPhys div $100000)
+          + ' MiB'
+  );
+{$IFDEF MSWINDOWS}
+  LogGameMessage(
+      gllInfo,
+      'config',
+      'Commit limit='
+          + IntToStr(MemoryStatus.TotalPageFile div $100000)
+          + ' MiB; available commit='
+          + IntToStr(MemoryStatus.AvailPageFile div $100000)
+          + ' MiB'
+  );
+  LogGameMessage(
+      gllInfo,
+      'config',
+      'Virtual address space: total='
+          + IntToStr(MemoryStatus.TotalVirtual div $100000)
+          + ' MiB; available='
+          + IntToStr(MemoryStatus.AvailVirtual div $100000)
+          + ' MiB'
+  );
+{$ENDIF}
+  UserSettingsConfig := TBlockParEC.Create;
+  Text := GetGameUserDirectory + 'CFG.TXT';
+  if not FileExists(NativeGamePath(AnsiString(Text))) then
+  begin
+    LogGameMessage(gllInfo, 'config', 'Creating user configuration: ' + Text);
+    CopyGameFile('cfg.txt', Text);
+    UserSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(Text), True);
+    UserSettingsConfig.AddParam('CurrentVersion', GameVersionText);
+    UserSettingsConfig.AddParam('VideoMemSizeLimit', '256');
+    UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
+  end
+  else
+  begin
+    UserSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(Text), True);
+    if UserSettingsConfig.CountParamsByPath('CurrentVersion') = 0 then
+    begin
+      LogGameMessage(gllInfo, 'config', 'Updating user configuration: ' + Text);
+      UserSettingsConfig.AddParam('CurrentVersion', GameVersionText);
+      UserSettingsConfig.SetOrAddParam('MultiThread', 'False');
+      UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
+    end
+    else if UserSettingsConfig.GetParamByPathOrMarker('CurrentVersion') <> GameVersionText then
+    begin
+      LogGameMessage(gllInfo, 'config', 'Updating user configuration to version ' + GameVersionText + ': ' + Text);
+      if (UserSettingsConfig.GetParam('CurrentVersion') = '2.1.1800')
+          and (UserSettingsConfig.CountParamsByPath('CountFilmSave') > 0)
+          and (UserSettingsConfig.GetParamByPathOrMarker('CountFilmSave') = '30') then
+        UserSettingsConfig.SetOrAddParam('CountFilmSave', '7');
+      UserSettingsConfig.SetOrAddParam('CurrentVersion', GameVersionText);
+      UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
+    end;
+    if UserSettingsConfig.CountParamsByPath('VideoMemSizeLimit') = 0 then
+    begin
+      LogGameMessage(gllInfo, 'config', 'Updating user configuration: ' + Text);
+      UserSettingsConfig.AddParam('VideoMemSizeLimit', '256');
+      UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
+    end;
+  end;
+  ConfigureGameUi(
+      TGameUiMode(
+          EnsureRange(
+              StrToIntDef(AnsiString(UserSettingsConfig.GetParamByPathOrMarker('MobileUI')), 0),
+              Ord(Low(TGameUiMode)),
+              Ord(High(TGameUiMode))
+          )
+      )
+  );
+  EditableSaveBlock := TBlockParEC.Create;
+  NewGameSettingsConfig := TBlockParEC.Create;
+  Text := GetGameUserDirectory + 'newgame.txt';
+  if FileExists(NativeGamePath(AnsiString(PWideChar(Text)))) then
+    NewGameSettingsConfig.LoadFromTextFileWithEncodingProbe(PWideChar(Text), True);
+  if UserSettingsConfig.CountParamsByPath('MultiThread') > 0 then
+    MultiThreadEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('MultiThread'));
+  ApplyProcessAffinity;
+  PathGrowEnabled := True;
+  if UserSettingsConfig.CountParams('PathGrow') > 0 then
+    PathGrowEnabled := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('PathGrow')));
+  ShowSystemMouse := False;
+  if GameWindowHasSystemCursor and (UserSettingsConfig.CountParams('ShowSystemMouse') > 0) then
+    ShowSystemMouse := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('ShowSystemMouse')));
+  if FileExists(NativeGamePath('Mods\ShipName.txt')) then
+  begin
+    ModShipNameConfig := TBlockParEC.Create;
+    ModShipNameConfig.LoadFromTextFileWithEncodingProbe('Mods\ShipName.txt', False);
+  end;
+  if FileExists(NativeGamePath('Mods\RuinName.txt')) then
+  begin
+    ModRuinNameConfig := TBlockParEC.Create;
+    ModRuinNameConfig.LoadFromTextFileWithEncodingProbe('Mods\RuinName.txt', False);
+  end;
+  if FileExists('MusicChange.txt') then
+  begin
+    MainDataConfig.GetBlock('Music').Clear;
+    MainDataConfig.GetBlock('Music').LoadFromTextFileWithEncodingProbe('MusicChange.txt', False);
+  end;
+  CacheDataRoot.AddMissingFromBlock(LanguageDataConfig.GetBlockByPath('PlanetQuest'));
+  GlobalCache := TCacheEC.Create;
+  GlobalCache.SetDataRoot(CacheDataRoot);
+  GlobalCache.ResidentByteLimit := 0;
+  if UserSettingsConfig.CountParams('CacheSize') > 0 then
+    GlobalCache.ResidentByteLimit := (ExtractDigitsToIntW(UserSettingsConfig.GetParamByPathOrMarker('CacheSize')) shl 10) shl 10;
+  if GlobalCache.ResidentByteLimit <= $1000000 then
+    if MemoryStatus.AvailVirtual > $48000000 then
+      GlobalCache.ResidentByteLimit := $18000000
+    else
+      GlobalCache.ResidentByteLimit := Min(Int64(Cardinal(MemoryStatus.AvailVirtual) div 3), Int64($18000000));
+  LogGameMessage(gllInfo, 'config', 'Cache Size=' + IntToStr(GlobalCache.ResidentByteLimit div 1024) + ' KB');
+  if UserSettingsConfig.CountParams('Brightness') > 0 then
+    DisplayBrightness := ParseDecimalToSingleW(UserSettingsConfig.GetParamByPathOrMarker('Brightness'));
+  if UserSettingsConfig.CountParams('Contrast') > 0 then
+    DisplayContrast := ParseDecimalToSingleW(UserSettingsConfig.GetParamByPathOrMarker('Contrast'));
+  if UserSettingsConfig.CountParams('RobotBrightness') > 0 then
+    RobotBrightness := ParseDecimalToSingleW(UserSettingsConfig.GetParamByPathOrMarker('RobotBrightness'));
+  if UserSettingsConfig.CountParams('RobotContrast') > 0 then
+    RobotContrast := ParseDecimalToSingleW(UserSettingsConfig.GetParamByPathOrMarker('RobotContrast'));
+  if UserSettingsConfig.CountParams('3D') > 0 then
+    ThreeDimensionalModeEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('3D'));
+  UiStyleConfig := MainDataConfig.GetBlockByPath('ML');
+  GameDataConfig := MainDataConfig.GetBlockByPath('Data');
+{$IFDEF NATIVE_SCRIPT_MODS}
+  ConfigureNativeScriptLibraries(GameDataConfig.FindBlock('ScriptLibs'));
+{$ENDIF}
+  LoadInformationColorTags;
+  UiDepthConfig := MainDataConfig.GetBlockByPath('ZPos');
+  PlanetDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('Planet'));
+  ShipPathDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('UnitPathShip'));
+  ShipPathEndDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('UnitPathEndShip'));
+  UnitPathDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('UnitPath'));
+  UnitPathEndDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('UnitPathEnd'));
+  ActionButtonDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('ButtonAction'));
+  GalaxyStarDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('GalaxyStar'));
+  GalaxyStarNameDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('GalaxyStarName'));
+  GalaxyWarDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('GalaxyWar'));
+  ConstellationLineDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('ConstellationLine'));
+  ConstellationColorDepth := ExtractDecimalToSingleW(UiDepthConfig.GetParam('ConstellationColor'));
+  if UserSettingsConfig.CountParamsByPath('Sound') > 0 then
+    SoundEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('Sound'));
+  if UserSettingsConfig.CountParamsByPath('SoundInSpace') > 0 then
+    SoundInSpaceEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('SoundInSpace'));
+  if UserSettingsConfig.CountParamsByPath('SoundVolume') > 0 then
+    SoundVolume := StrToInt(AnsiString(UserSettingsConfig.GetParamByPathOrMarker('SoundVolume'))) / 100;
+  if SoundVolume > 1 then
+    SoundVolume := 1;
+  if SoundVolume < 0 then
+    SoundVolume := 0;
+  if UserSettingsConfig.CountParamsByPath('RobotSoundVolume') > 0 then
+    RobotSoundVolume := StrToInt(AnsiString(UserSettingsConfig.GetParamByPathOrMarker('RobotSoundVolume'))) / 100;
+  if RobotSoundVolume > 1 then
+    RobotSoundVolume := 1;
+  if RobotSoundVolume < 0 then
+    RobotSoundVolume := 0;
+  if not IsInstallFeatureEnabled('Sound') then
+    SoundEnabled := False;
+  if not IsInstallFeatureEnabled('SoundInSpace') then
+    SoundInSpaceEnabled := False;
+  if UserSettingsConfig.CountParamsByPath('Music') > 0 then
+    MusicEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('Music'));
+  if UserSettingsConfig.CountParamsByPath('MusicInSpace') > 0 then
+    MusicInSpaceEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('MusicInSpace'));
+  if UserSettingsConfig.CountParamsByPath('MusicInHyper') > 0 then
+    MusicInHyperEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('MusicInHyper'));
+  if UserSettingsConfig.CountParamsByPath('MusicInPlanet') > 0 then
+    MusicInPlanetEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('MusicInPlanet'));
+  if UserSettingsConfig.CountParamsByPath('MusicVolume') > 0 then
+    MusicVolume := StrToInt(AnsiString(UserSettingsConfig.GetParamByPathOrMarker('MusicVolume'))) / 100;
+  if MusicVolume > 1 then
+    MusicVolume := 1;
+  if MusicVolume < 0 then
+    MusicVolume := 0;
+  if UserSettingsConfig.CountParamsByPath('RobotMusicVolume') > 0 then
+    RobotMusicVolume := StrToInt(AnsiString(UserSettingsConfig.GetParamByPathOrMarker('RobotMusicVolume'))) / 100;
+  if RobotMusicVolume > 1 then
+    RobotMusicVolume := 1;
+  if RobotMusicVolume < 0 then
+    RobotMusicVolume := 0;
+  if not IsInstallFeatureEnabled('Music') then
+    MusicEnabled := False;
+  if not IsInstallFeatureEnabled('MusicInSpace') then
+    MusicInSpaceEnabled := False;
+  Block := LanguageDataConfig.GetBlock('CaseConv');
+  Count := Block.GetParamCount;
+  SetLength(WideCaseTable, Count);
+  for Index := 0 to Count - 1 do
+  begin
+    WideCaseTable[Index].LowerChar := Block.GetParamName(Index)[1];
+    WideCaseTable[Index].UpperChar := Block.GetParamValue(Index)[1];
+  end;
+  SoundManager := TSoundControl.Create;
+  MusicManager := TMusicControl.Create;
+  if XonarSoundDevice then
+    if (UserSettingsConfig.CountParams('RunWithXonarWithoutWarning') = 0)
+        or not ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('RunWithXonarWithoutWarning'))) then
+    begin
+      if UserSettingsConfig.CountParams('RunWithXonarWithoutWarning') = 0 then
+        UserSettingsConfig.AddParam('RunWithXonarWithoutWarning', 'True')
+      else
+        UserSettingsConfig.SetOrAddParam('RunWithXonarWithoutWarning', 'True');
+      Text := GetGameUserDirectory + 'CFG.TXT';
+      UserSettingsConfig.SaveTextFile(PWideChar(Text), True, False);
+      ShowXonarWarning := True;
+    end;
+  InitializeGameRenderer;
+  ShowAndFocusMainWindow;
+  if not ShowSystemMouse then
+    ShowGameCursor(False);
+  LogGameMessage(
+      gllInfo,
+      'config',
+      UnicodeFormat(
+          'Settings: language=%s; mobile-ui=%s; multithread=%s; sound=%s; music=%s',
+          [
+              SelectedLanguage,
+              BoolToWideString(GameMobileUiEnabled),
+              BoolToWideString(MultiThreadEnabled),
+              BoolToWideString(SoundEnabled),
+              BoolToWideString(MusicEnabled)
+          ]
+      )
+  );
+  InterfaceBlendPalette := AllocEC(512);
+  for Index := 0 to 255 do
+  begin
+    WriteWordEC(AddPointerOffset(InterfaceBlendPalette, 2 * Index), CurrentPixelFormat.PackRgbBytes(8, 32, 255));
+    BlendPixel16(AddPointerOffset(InterfaceBlendPalette, 2 * Index), CurrentPixelFormat.PackRgbBytes(200, 128, 128), Index);
+  end;
+  Block := MainDataConfig.GetBlockByPath('Graph.Cursor');
+  for Index := 0 to Block.GetBlockCount - 1 do
+  begin
+    Cursor := AddCursorUnit;
+    Cursor.Name := Block.GetBlockNameByIndex(Index);
+    Cursor.ImagePath := Block.GetBlockByIndex(Index).GetParam('Image');
+    Cursor.HotSpot := GetPointGI(Block.GetBlockByIndex(Index).GetParam('Sme'));
+  end;
+  // Mod overrides can change these fields. Recompute after every reload so a
+  // successful retry without mods does not inherit the previous mismatch.
+  BuildVersionMismatch := False;
+  if LanguageDataConfig.GetParamByPathOrMarker('BV.BV') <> GameVersionText then
+  begin
+    LogGameMessage(
+        gllError,
+        'config',
+        'Lang.dat compatibility mismatch: expected ' + GameVersionText + ', found ' + LanguageDataConfig.GetParamByPathOrMarker('BV.BV')
+    );
+    BuildVersionMismatch := True;
+  end;
+  if MainDataConfig.GetParamByPathOrMarker('BV.BV') <> GameVersionText then
+  begin
+    LogGameMessage(
+        gllError,
+        'config',
+        'Main.dat compatibility mismatch: expected ' + GameVersionText + ', found ' + MainDataConfig.GetParamByPathOrMarker('BV.BV')
+    );
+    BuildVersionMismatch := True;
+  end;
+  if CacheDataRoot.FindEntry('BV').ChildData.FindEntry('BV').SharedFileRef.FileRef.FileName <> GameVersionText then
+  begin
+    LogGameMessage(
+        gllError,
+        'config',
+        'CacheData.dat compatibility mismatch: expected '
+            + GameVersionText
+            + ', found '
+            + AnsiString(CacheDataRoot.FindEntry('BV').ChildData.FindEntry('BV').SharedFileRef.FileRef.FileName)
+    );
+    BuildVersionMismatch := True;
+  end;
+  // Refreshing this snapshot also advances the shared random stream.
+  CCInterface.SetResourceChecksumFailed(CCInterface.GetResourceChecksumFailed);
+end;
+
+procedure FinalizeRuntimeAndSettings;
+begin
+  while not (FirstRegisteredCursor = nil) do
+    RemoveCursorUnit(LastRegisteredCursor);
+  if InterfaceBlendPalette <> nil then
+  begin
+    FreeEC(InterfaceBlendPalette);
+    InterfaceBlendPalette := nil;
+  end;
+  if SoundManager <> nil then
+    SoundManager.SignalStop;
+  if MusicManager <> nil then
+  begin
+    MusicManager.Free;
+    MusicManager := nil;
+  end;
+  if SoundManager <> nil then
+  begin
+    SoundManager.Free;
+    SoundManager := nil;
+  end;
+  if GlobalCache <> nil then
+  begin
+    GlobalCache.Free;
+    GlobalCache := nil;
+  end;
+  if ModShipNameConfig <> nil then
+  begin
+    ModShipNameConfig.Free;
+    ModShipNameConfig := nil;
+  end;
+  if ModRuinNameConfig <> nil then
+  begin
+    ModRuinNameConfig.Free;
+    ModRuinNameConfig := nil;
+  end;
+  if UserSettingsConfig <> nil then
+  begin
+    UserSettingsConfig.Free;
+    UserSettingsConfig := nil;
+  end;
+  FreeRenderBuffers;
+  WideCaseTable := nil;
+end;
+
+function MobileHudSizeForLayout(const Layout: TPoint): TPoint;
+begin
+  Result := Layout;
+  if GameMobileUiEnabled and UseDesktopDisplayMode then
+  begin
+    GetGameAutomaticLayoutSize(1024, 480, Result.X, Result.Y);
+    Result.X := Min(Result.X, Layout.X);
+    Result.Y := Min(Result.Y, Layout.Y);
+  end;
+end;
+
+procedure EnumerateAndSelectDisplayModes;
+var
+  Index, Count: Integer;
+  Resolution: WideString;
+  AvailableResolutions: UnicodeString;
+  Mode: TGameDisplayMode;
+  DesktopSize: TPoint;
+  HasDesktopSize, DesktopModeListed: Boolean;
+
+  // Auto remains a distinct choice even if the current layout matches a preset.
+  function SelectMode(var Modes: TGameDisplayModes; Width, Height: Integer; Automatic: Boolean): Integer;
+  var
+    I: Integer;
+  begin
+    Result := Length(Modes);
+    SetLength(Modes, Result + 1);
+    Modes[Result].RefreshRate := DesktopDisplayMode.RefreshRate;
+    if Automatic then
+      Exit;
+    for I := 0 to Result - 1 do
+      if (Modes[I].Width = Cardinal(Width)) and (Modes[I].Height = Cardinal(Height)) then
+        Exit(I);
+    // Keep an explicitly configured size that SDL did not enumerate.
+    Inc(Result);
+    SetLength(Modes, Result + 1);
+    Modes[Result].Width := Width;
+    Modes[Result].Height := Height;
+  end;
+
+begin
+  // Refresh after display changes or a runtime restart; the previous mode list
+  // does not imply that the desktop or browser viewport still has the same size.
+  if not GetGameDesktopMode(DesktopDisplayMode) then
+  begin
+    DesktopDisplayMode.Width := 1024;
+    DesktopDisplayMode.Height := 768;
+    DesktopDisplayMode.RefreshRate := 0;
+  end;
+  // SDL display modes include exclusive fullscreen sizes. This port presents
+  // into a window or the current desktop, so its canvas must use that desktop's
+  // coordinate space. Retina backing pixels do not enlarge the game layout.
+  HasDesktopSize := GetGameDesktopLayoutSize(WindowedModeRequested, DesktopSize.X, DesktopSize.Y);
+  if HasDesktopSize then
+  begin
+    DesktopDisplayMode.Width := DesktopSize.X;
+    DesktopDisplayMode.Height := DesktopSize.Y;
+  end;
+  Resolution := '';
+  if UserSettingsConfig.CountParams('VideoMode') > 0 then
+    Resolution := TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('VideoMode'));
+  if CountDelimitedPartsW(Resolution, ',') > 1 then
+  begin
+    GameScreenWidth := ExtractDigitsToIntW(ExtractDelimitedPartW(Resolution, 0, ','));
+    GameScreenHeight := ExtractDigitsToIntW(ExtractDelimitedPartW(Resolution, 1, ','));
+    RequestedRefreshRate := 0;
+    if CountDelimitedPartsW(Resolution, ',') > 2 then
+      RequestedRefreshRate := ExtractDigitsToIntW(ExtractDelimitedPartW(Resolution, 2, ','));
+  end
+  else
+  begin
+    GameScreenWidth := 0;
+    GameScreenHeight := 0;
+    RequestedRefreshRate := 0;
+  end;
+  // Desktop inherits VideoMode. A scaled UI layout is not a scene resolution.
+  if UserSettingsConfig.CountParams('RobotResolution') > 0 then
+    Resolution := TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('RobotResolution'))
+  else if GameWindowUsesNativeRaster then
+    Resolution := '';
+  if CountDelimitedPartsW(Resolution, ',') > 1 then
+  begin
+    RobotSettings.ScreenWidth := ExtractDigitsToIntW(ExtractDelimitedPartW(Resolution, 0, ','));
+    RobotSettings.ScreenHeight := ExtractDigitsToIntW(ExtractDelimitedPartW(Resolution, 1, ','));
+  end
+  else
+  begin
+    RobotSettings.ScreenWidth := 0;
+    RobotSettings.ScreenHeight := 0;
+  end;
+  UseDesktopDisplayMode := (GameScreenWidth < 1024) or (GameScreenHeight < 720);
+  if UseDesktopDisplayMode then
+  begin
+    GameScreenWidth := DesktopDisplayMode.Width;
+    GameScreenHeight := DesktopDisplayMode.Height;
+  end
+  else if HasDesktopSize then
+  begin
+    GameScreenWidth := Min(GameScreenWidth, Integer(DesktopDisplayMode.Width));
+    GameScreenHeight := Min(GameScreenHeight, Integer(DesktopDisplayMode.Height));
+  end;
+  LogGameMessage(gllInfo, 'renderer', Format('Desktop Resolution=%dx%d', [DesktopDisplayMode.Width, DesktopDisplayMode.Height]));
+  RobotDisplayModes := GetGameDisplayModes;
+  SetLength(GameDisplayModes, Length(RobotDisplayModes) + 1);
+  Count := 0;
+  DesktopModeListed := False;
+  for Mode in RobotDisplayModes do
+  begin
+    if HasDesktopSize and ((Mode.Width < 1024) or (Mode.Width > DesktopDisplayMode.Width) or (Mode.Height > DesktopDisplayMode.Height)) then
+      Continue;
+    if (Mode.Width = DesktopDisplayMode.Width) and (Mode.Height = DesktopDisplayMode.Height) then
+      DesktopModeListed := True;
+    GameDisplayModes[Count] := Mode;
+    Inc(Count);
+  end;
+  // The usable client area need not be an exclusive display mode.
+  if HasDesktopSize and not DesktopModeListed then
+  begin
+    GameDisplayModes[Count] := DesktopDisplayMode;
+    Inc(Count);
+  end;
+  SetLength(GameDisplayModes, Count);
+  AvailableResolutions := '';
+  for Index := 0 to Count - 1 do
+  begin
+    if Index > 0 then
+      AvailableResolutions := AvailableResolutions + ', ';
+    Mode := GameDisplayModes[Index];
+    AvailableResolutions := AvailableResolutions + Format('%dx%d', [Mode.Width, Mode.Height]);
+  end;
+  if Count > 0 then
+    LogGameMessage(gllInfo, 'renderer', 'Available resolutions: ' + AvailableResolutions)
+  else
+    LogGameMessage(gllWarning, 'renderer', 'No supported resolutions found');
+  SelectedGameDisplayMode := SelectMode(GameDisplayModes, GameScreenWidth, GameScreenHeight, UseDesktopDisplayMode);
+  SelectedRobotDisplayMode :=
+      SelectMode(
+          RobotDisplayModes,
+          RobotSettings.ScreenWidth,
+          RobotSettings.ScreenHeight,
+          (RobotSettings.ScreenWidth < 1024) or (RobotSettings.ScreenHeight < 720)
+      );
+  ExtraScreenWidth := GameScreenWidth - 1024;
+  ExtraScreenHeight := GameScreenHeight - 768;
+  GameScreenRect := Classes.Rect(0, 0, GameScreenWidth, GameScreenHeight);
+  NormalGameLayoutSize := Classes.Point(GameScreenWidth, GameScreenHeight);
+  MobileHudLayoutSize := MobileHudSizeForLayout(NormalGameLayoutSize);
+end;
+
+function GetNormalGameLayoutSize: TPoint;
+begin
+  Result := NormalGameLayoutSize;
+  if (Result.X <= 0) or (Result.Y <= 0) then
+    Result := Classes.Point(GameScreenWidth, GameScreenHeight);
+end;
+
+function GetMobileHudLayoutSize: TPoint;
+begin
+  Result := MobileHudLayoutSize;
+  if (Result.X <= 0) or (Result.Y <= 0) then
+    Result := GetNormalGameLayoutSize;
+end;
+
+procedure ConfigureGameRenderer;
+begin
+  PresentationFrameRate := 0;
+  if not WindowedModeRequested and not UseDesktopDisplayMode then
+  begin
+    if RequestedRefreshRate > 0 then
+      PresentationFrameRate := RequestedRefreshRate
+    else
+      PresentationFrameRate := GameDisplayModes[SelectedGameDisplayMode].RefreshRate;
+  end;
+  if PresentationFrameRate = 0 then
+    PresentationFrameRate := DesktopDisplayMode.RefreshRate;
+  if PresentationFrameRate = 0 then
+    PresentationFrameRate := 50;
+  if GameRenderer = nil then
+    GameRenderer := TGameRenderer.Create(GameScreenWidth, GameScreenHeight)
+  else
+    GameRenderer.Reset(GameScreenWidth, GameScreenHeight);
+  MaxTextureSize := GetGameTextureLimits;
+end;
+
+procedure InitializeGameRenderer;
+var
+  Index, MiniMapSize, CacheMiB: Integer;
+  Angle: Single;
+  DesktopSize: TPoint;
+begin
+  FreeRenderBuffers;
+  WindowedModeRequested := False;
+  if UserSettingsConfig.CountParams('Window') > 0 then
+    WindowedModeRequested := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('Window')));
+  if GameWindowIsFullscreenOnly then
+    WindowedModeRequested := False;
+  VSyncEnabled := False;
+  if UserSettingsConfig.CountParams('VSync') > 0 then
+    VSyncEnabled := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('VSync')));
+  TextureManagerDisabled := False;
+  if UserSettingsConfig.CountParams('DisableTextureManager') > 0 then
+    TextureManagerDisabled := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableTextureManager')));
+  PresentWithoutLimit := False;
+  if UserSettingsConfig.CountParams('DisableFrameLimit') > 0 then
+    PresentWithoutLimit := ParseEnabledNameGI(TrimWideString(UserSettingsConfig.GetParamByPathOrMarker('DisableFrameLimit')));
+  RenderScratchBuffer := TGraphBufGR.Create(True);
+  AuxRenderBuffer := TGraphBufGR.Create(True);
+  // $133F and $FCFF selects nearest rounding, single x87 precision and masked exceptions.
+  // Fixed-precision CPUs retain their native precision through FPC.
+  ClearExceptions(False);
+  SetExceptionMask([exInvalidOp, exDenormalized, exZeroDivide, exOverflow, exUnderflow, exPrecision]);
+  SetRoundMode(rmNearest);
+  SetPrecisionMode(pmSingle);
+  try
+    EnumerateAndSelectDisplayModes;
+    ApplyMainWindowGeometry;
+    // Resolve the actual monitor and window borders before allocating buffers.
+    if GetGameDesktopLayoutSize(WindowedModeRequested, DesktopSize.X, DesktopSize.Y)
+        and ((DesktopDisplayMode.Width <> Cardinal(DesktopSize.X)) or (DesktopDisplayMode.Height <> Cardinal(DesktopSize.Y))) then
+    begin
+      EnumerateAndSelectDisplayModes;
+      ApplyMainWindowGeometry;
+    end;
+    ConfigureGameRenderer;
+    CommitGameUiLayout;
+  except
+    AddCurrentGameExceptionContext('Initializing game renderer');
+    raise;
+  end;
+  CacheMiB := ExtractDigitsToIntW(UserSettingsConfig.GetParamByPathOrMarker('VideoMemSizeLimit'));
+  if CacheMiB <= 0 then
+    CacheMiB := 512;
+  TextureCacheLimit := Min(CacheMiB, 4095) shl 20;
+  LogGameMessage(gllInfo, 'renderer', 'Texture cache limit=' + IntToStr(TextureCacheLimit shr 20) + ' MiB');
+  CurrentPixelFormat := TPixelFormatGR.Create;
+  CurrentPixelFormat.RedMask := $F800;
+  CurrentPixelFormat.GreenMask := $7E0;
+  CurrentPixelFormat.BlueMask := $1F;
+  CurrentPixelFormat.AlphaMask := 0;
+  CurrentPixelFormat.BytesPerPixel := 2;
+  CurrentPixelFormat.RebuildChannelMetrics;
+  BlendPixel16 := @OKGR_PixelAlpha_16;
+  if GameDataConfig.CountParams('MiniMapBufSize') > 0 then
+    MiniMapSize := ExtractDigitsToIntW(GameDataConfig.GetParam('MiniMapBufSize'))
+  else
+    MiniMapSize := 156;
+  RenderScratchBuffer.AllocateNative(MiniMapSize, MiniMapSize);
+  ApplyGammaRamp(DisplayBrightness, DisplayContrast);
+  // Native uses two different approximations of pi for these tables.
+  for Index := Low(CircleCos) to High(CircleCos) do
+  begin
+    Angle := Index * (GamePi / 180);
+    CircleCos[Index] := Cos(Angle);
+    CircleSin[Index] := Sin(Angle);
+  end;
+  for Index := Low(LineAlphaTable) to High(LineAlphaTable) do
+    LineAlphaTable[Index] := Trunc(Cos(Index / 180 * 3.14159265354) * 127 + 128);
+end;
+
+procedure ResetGameRenderer;
+begin
+  ApplyMainWindowGeometry;
+  ConfigureGameRenderer;
+  ShowAndFocusMainWindow;
+end;
+
+procedure FreeRenderBuffers;
+begin
+  if RenderScratchBuffer <> nil then
+  begin
+    RenderScratchBuffer.Free;
+    RenderScratchBuffer := nil;
+  end;
+  if AuxRenderBuffer <> nil then
+  begin
+    AuxRenderBuffer.Free;
+    AuxRenderBuffer := nil;
+  end;
+end;
+
+procedure ApplyGammaRamp(Brightness, Contrast: Single);
+begin
+  if GameRenderer <> nil then
+    GameRenderer.SetBrightnessContrast(Brightness, Contrast);
+end;
+
+function GR_WinMessage(Callback: TWindowMessageCallbackGR): Integer;
+var
+  ContinueLoop, Stage: Integer;
+  Msg: TGameMessage;
+  PreviousInputSource: TGameInputSource;
+begin
+  Stage := 0;
+  try
+    if SoundManager <> nil then
+      SoundManager.UpdateFades;
+    Stage := 1;
+    ContinueLoop := 1;
+    while True do
+    begin
+      CheckGalaxyWorkerFailures;
+      if SaveWriter <> nil then
+        SaveWriter.CheckFailure;
+      if SoundManager <> nil then
+        CheckGameSoundFailure(SoundManager.DirectSound);
+      if ExitScreenLoop then
+      begin
+        Result := 0;
+        Exit;
+      end;
+      Stage := 2;
+      if (GameTickCount - LastWindowMessageTick > 5000) and not MessageIdle then
+      begin
+        MessageIdle := True;
+        if Assigned(OnMessageIdle) then
+          OnMessageIdle;
+      end;
+      Stage := 3;
+      if LastMouseMessageTick <> 0 then
+        if (GameTickCount - LastMouseMessageTick > 100) and RuntimeActive then
+        begin
+          LastMouseMessageTick := GameTickCount;
+          PostMouseMoveMessage;
+        end;
+      Stage := 4;
+      while PollGameMessage(Msg) do
+      begin
+        Stage := 5;
+        if MessageIdle and Assigned(OnMessageResume) then
+          OnMessageResume;
+        MessageIdle := False;
+        LastWindowMessageTick := GameTickCount;
+        Stage := 6;
+        Stage := 7;
+        if Msg.message <> DebugCommandMessage then
+          if Msg.message = WM_QUIT then
+            ContinueLoop := 0;
+        Stage := 8;
+        if Msg.message = WM_MOUSEMOVE then
+        begin
+          LastMouseMessageTick := 0;
+        end;
+        Stage := 9;
+        PreviousInputSource := CurrentGameInputSource;
+        CurrentGameInputSource := Msg.Source;
+        try
+          MainWindowProc(MainWindowHandle, Msg.Message, Msg.WParam, Msg.LParam);
+          Stage := 10;
+          if Assigned(Callback) and GameWindowFocused then
+            Callback(Msg.message, Msg.wParam, Msg.lParam);
+        finally
+          // A handler may run a nested modal message loop. Restore its caller's
+          // event source instead of leaving behind the last nested event.
+          CurrentGameInputSource := PreviousInputSource;
+        end;
+      end;
+      Stage := 11;
+      if (ContinueLoop = 0) or RuntimeActive then
+        Break;
+      SysUtils.Sleep(1);
+    end;
+    Result := ContinueLoop;
+  except
+    on E: Exception do
+    begin
+      AddGameExceptionContext(E, 'Dispatch window event; stage=' + SysUtils.IntToStr(Stage));
+      raise;
+    end;
+  end;
+end;
+
+function ApplyPendingDisplayChange: Boolean;
+var
+  Mode: TGameDisplayMode;
+  Loop: TMessageLoopGI;
+  HudSize, DesktopSize: TPoint;
+  HasDesktopSize, DesktopLayoutTooLarge: Boolean;
+begin
+  Result := False;
+  if not PendingDisplayChange then
+    Exit;
+  HasDesktopSize := GetGameDesktopLayoutSize(WindowedModeRequested, DesktopSize.X, DesktopSize.Y);
+  DesktopLayoutTooLarge := HasDesktopSize and ((NormalGameLayoutSize.X > DesktopSize.X) or (NormalGameLayoutSize.Y > DesktopSize.Y));
+  if not UseDesktopDisplayMode and not GameUiLayoutChangePending and not DesktopLayoutTooLarge then
+  begin
+    PendingDisplayChange := False;
+    Exit;
+  end;
+  if (GameRenderer = nil) or not GetGameDesktopMode(Mode) then
+    Exit;
+  if HasDesktopSize then
+  begin
+    Mode.Width := DesktopSize.X;
+    Mode.Height := DesktopSize.Y;
+    if not UseDesktopDisplayMode then
+    begin
+      Mode.Width := Min(Mode.Width, Cardinal(NormalGameLayoutSize.X));
+      Mode.Height := Min(Mode.Height, Cardinal(NormalGameLayoutSize.Y));
+    end;
+  end;
+  HudSize := MobileHudSizeForLayout(Classes.Point(Mode.Width, Mode.Height));
+  if (Mode.Width = Cardinal(NormalGameLayoutSize.X))
+      and (Mode.Height = Cardinal(NormalGameLayoutSize.Y))
+      and (HudSize.X = MobileHudLayoutSize.X)
+      and (HudSize.Y = MobileHudLayoutSize.Y)
+      and not GameUiLayoutChangePending then
+  begin
+    // Presentation and native raster dimensions follow the live output in the
+    // renderer, independently of this deferred screen-layout reload.
+    PendingDisplayChange := False;
+    Exit;
+  end;
+  // A stream of surface notifications should fit the existing scene immediately
+  // and rebuild its controls once, after the dimensions have settled.
+  if GameTickCount - LastDisplayChangeTick < 150 then
+    Exit;
+  if ExitScreenLoop
+      or MemorySnapshotActive
+      or (RequestedScreenId <> screenNone)
+      or (MessageLoopStack = nil)
+      or (MessageLoopStack.Count <> 1) then
+    Exit;
+  // These screens already support returning through the settings reload path.
+  // Keep dialogs, edited settings, quests and battle playback intact; their
+  // existing frame remains fitted until a normal game screen resumes.
+  case CurrentScreenId of
+    screenMainMenu, screenPlanet:;
+    screenHangar:
+      if HangarScreen.TakeOffPending or HangarScreen.IsServiceButtonDown then
+        Exit;
+    screenStarMap:
+      if (StarMapScreen.Mode <> smmOrders) or (StarMapScreen.DeferredEndTurnTimer <> nil) then
+        Exit;
+  else
+    Exit;
+  end;
+  if IsTurnCalculationRunning
+      or ((NewGameGenerationThread <> nil) and NewGameGenerationThread.IsRunning)
+      or ((ScriptRequestThread <> nil) and ScriptRequestThread.IsRunning)
+      or HasPendingScriptRequests then
+    Exit;
+  Loop := TMessageLoopGI(MessageLoopStack[0]);
+  if (Loop <> RegisteredScreens[CurrentScreenId]) or (Loop.ChildLoop <> nil) then
+    Exit;
+  PendingDisplayChange := False;
+  // Reuse the normal resolution-change restart: UI and render buffers are
+  // rebuilt, while the current galaxy and the destination screen survive.
+  RequestedScreenId := screenNone;
+  PostLoadScreenId := CurrentScreenId;
+  Loop.RequestClose(1);
+  Result := True;
+end;
+
+function MainWindowProc(Window, Message, WParam: Cardinal; LParam: Integer): Integer; stdcall;
+var
+  Index: Integer;
+begin
+  if (Message = WM_GAME_CANCEL_INPUT) or (Message = WM_GAME_DISPLAY_CHANGED) then
+  begin
+    if Message = WM_GAME_DISPLAY_CHANGED then
+      CancelGamePointerInput;
+    // Focus and display changes cancel every active or suspended UI loop,
+    // even though GR_WinMessage stops forwarding ordinary input without focus.
+    if MessageLoopStack <> nil then
+      for Index := 0 to MessageLoopStack.Count - 1 do
+        TMessageLoopGI(MessageLoopStack[Index]).CancelPointerInput;
+    if Message = WM_GAME_DISPLAY_CHANGED then
+    begin
+      PendingDisplayChange := True;
+      LastDisplayChangeTick := GameTickCount;
+      FullFrameRedrawRequested := True;
+      if MessageLoopStack <> nil then
+        for Index := 0 to MessageLoopStack.Count - 1 do
+          TMessageLoopGI(MessageLoopStack[Index]).UpdateRects.AddRect(GameScreenRect);
+    end;
+  end
+  else if Message = WM_GAME_RENDER_RESET then
+  begin
+    if GameRenderer <> nil then
+      GameRenderer.PrepareTarget;
+    FullFrameRedrawRequested := True;
+    // Include modal loops and paused parents: their shared screen target was
+    // lost too. Queue directly even when a continuous loop disables invalidation.
+    if MessageLoopStack <> nil then
+      for Index := 0 to MessageLoopStack.Count - 1 do
+        TMessageLoopGI(MessageLoopStack[Index]).UpdateRects.AddRect(GameScreenRect);
+  end
+  else if Message = WM_ACTIVATEAPP then
+  begin
+    if GameRenderer <> nil then
+      GameRenderer.PrepareTarget;
+    if not WindowedModeRequested then
+      SDL_SetWindowGrab(GameSDLWindow, Ord(WParam <> 0));
+    if WParam <> 0 then
+    begin
+      if Assigned(OnGameActivated) then
+        OnGameActivated(nil);
+    end
+    else
+    begin
+      if Assigned(OnGameDeactivated) then
+        OnGameDeactivated(nil);
+    end;
+    if WParam <> 0 then
+    begin
+      if CurrentScreenId = screenPlanetNO then
+        TMessageLoopGI(RegisteredScreens[CurrentScreenId]).UpdateActionCursor(False)
+      else if (CurrentScreenId = screenShip) or (CurrentScreenId = screenStarMap) then
+        TMessageLoopGI(RegisteredScreens[CurrentScreenId]).UpdateActionCursor(True);
+      if (TMessageLoopGI(RegisteredScreens[screenShip]) <> nil)
+          and (TMessageLoopGI(RegisteredScreens[screenShip]).GetActionParentLoop <> nil)
+          and (TMessageLoopGI(RegisteredScreens[screenShip]).GetActionParentLoop = TMessageLoopGI(RegisteredScreens[CurrentScreenId])) then
+        TMessageLoopGI(RegisteredScreens[screenShip]).UpdateActionCursor(True);
+    end;
+  end
+  else if Message = WM_DESTROY then
+  begin
+    if ExitScreenLoop then
+      PostGameMessage(WM_QUIT, 0, 0);
+  end
+  else if Message = WM_ERASEBKGND then
+  begin
+    Result := 1;
+    Exit;
+  end
+  else if Message = WM_PAINT then
+  begin
+    if WindowedModeRequested and (GameRenderer <> nil) then
+      PresentScreenBuffer;
+  end
+  else if Message = WM_MOUSEMOVE then
+  begin
+  end
+  else if Message = WM_LBUTTONDOWN then
+  begin
+  end
+  else if Message = WM_LBUTTONUP then
+  begin
+  end
+  else if Message = WM_RBUTTONDOWN then
+  begin
+  end
+  else if Message = WM_RBUTTONUP then
+  begin
+  end
+  else if (Message = WM_SYSKEYDOWN) and (WParam in [VK_MENU, VK_LEFT..VK_DOWN]) then
+  begin
+    Result := 1;
+    Exit;
+  end
+  else if (Message = WM_SYSKEYUP) and (WParam in [VK_MENU, VK_LEFT..VK_DOWN]) then
+  begin
+    Result := 1;
+    Exit;
+  end
+  else if Message = WM_KEYDOWN then
+  begin
+    if (WParam = Ord('R'))
+        and IsVirtualKeyDown(VK_CONTROL)
+        and IsVirtualKeyDown(VK_SHIFT)
+        and IsVirtualKeyDown(VK_MENU)
+        and (CurrentScreenId <> screenNone) then
+    begin
+    end;
+  end
+  else if Message = WM_CLOSE then
+    ExitScreenLoop := True
+  else if Message = WM_CANCELMODE then
+    RuntimeActive := False
+  else if Message = WM_SETCURSOR then
+  begin
+    Result := 1;
+    Exit;
+  end
+  else if Message = WM_TIMER then
+  begin
+    CheckRuntimeWatchdog;
+    Result := 1;
+    Exit;
+  end;
+  Result := 0;
+end;
+
+function BeginFramePresentation(Tick: Cardinal): Boolean;
+begin
+  // SDL vsync and browser refresh callbacks already pace presentation.
+  Result := PresentWithoutLimit or VSyncEnabled or GameWindowUsesCanvas or (Tick - LastPresentationTick > 1000 div PresentationFrameRate);
+  if Result then
+    LastPresentationTick := Tick;
+end;
+
+procedure PresentFrameIfDue;
+begin
+  if BeginFramePresentation(GameTickCount) then
+    PresentScreenBuffer;
+end;
+
+procedure PresentScreenBuffer;
+begin
+  GameRenderer.Present;
+  GameRenderer.BeginFrame;
+end;
+
+procedure DrawOffscreenTexture;
+var
+  X, Y, Width, Height: Integer;
+begin
+  if OffscreenTexture = nil then
+    Exit;
+  if not OffscreenFrameUpdated and (GameTickCount - OffscreenLastPresentationTick < 100) then
+    Exit;
+  OffscreenLastPresentationTick := GameTickCount;
+  Width := GameScreenWidth;
+  Height := Round((OffscreenTexture.Height / OffscreenTexture.Width) * Width);
+  if ((Height > GameScreenHeight) and not OffscreenFillViewport) or ((Height < GameScreenHeight) and OffscreenFillViewport) then
+  begin
+    Height := GameScreenHeight;
+    Width := Round((OffscreenTexture.Width / OffscreenTexture.Height) * Height);
+  end;
+  X := (GameScreenWidth - Width) div 2;
+  Y := (GameScreenHeight - Height) div 2;
+  GameRenderer.Clear(0);
+  DrawTextureSized(OffscreenTexture, X, Y, Width, Height, 255, RgbWhite, @GameScreenRect, False);
+end;
+
+procedure CaptureScreenBackground(ApplyEffects: Boolean);
+begin
+  AuxRenderBuffer.LoadFromScreen(True);
+  if ApplyEffects then
+  begin
+    if BackgroundShade then
+      // Separate floating mobile panels from text on the screen beneath.
+      if GameMobileUiEnabled then
+        AuxRenderBuffer.AdjustBrightness(-70)
+      else
+        AuxRenderBuffer.AdjustBrightness(-50);
+    if BackgroundGrayscale then
+      AuxRenderBuffer.ConvertToGrayscale;
+  end;
+end;
+
+procedure CaptureSavePreview;
+begin
+  FreeSavePreviewBuffers;
+  SavePreviewGraph := TGraphBufGR.Create(False);
+  SavePreviewGraph.LoadFromScreen(False);
+  SavePreviewGraph.RescaleWithAspect(300, 225, True, 1, 1, 5);
+  SavePreviewGraph.ConvertBgraToRgb24;
+  SecondarySavePreviewGraph := TGraphBufGR.Create(False);
+  SecondarySavePreviewGraph.AllocateNativePitch(300, 225, 900);
+end;
+
+procedure FreeSavePreviewBuffers;
+begin
+  if SavePreviewGraph <> nil then
+  begin
+    SavePreviewGraph.Free;
+    SavePreviewGraph := nil;
+  end;
+  if SecondarySavePreviewGraph <> nil then
+  begin
+    SecondarySavePreviewGraph.Free;
+    SecondarySavePreviewGraph := nil;
+  end;
+end;
+
+procedure CopyBgraToRgb24(Dest: Pointer; DestPitch: Integer; Source: Pointer; SourcePitch, Width, Height: Integer);
+var
+  X, Y: Integer;
+begin
+  Y := 0;
+  while Y < Height do
+  begin
+    X := 0;
+    while X < Width do
+    begin
+      PColorRGB(AddPointerOffset(Dest, X * SizeOf(TColorRGB))).R :=
+          PByte(AddPointerOffset(Source, Integer(@PColorBGRA(X * SizeOf(TColorBGRA)).R)))^;
+      PByte(AddPointerOffset(Dest, Integer(@PColorRGB(X * SizeOf(TColorRGB)).G)))^ :=
+          PByte(AddPointerOffset(Source, Integer(@PColorBGRA(X * SizeOf(TColorBGRA)).G)))^;
+      PByte(AddPointerOffset(Dest, Integer(@PColorRGB(X * SizeOf(TColorRGB)).B)))^ :=
+          PColorBGRA(AddPointerOffset(Source, X * SizeOf(TColorBGRA))).B;
+      Inc(X);
+    end;
+    Dest := AddPointerOffset(Dest, DestPitch);
+    Source := AddPointerOffset(Source, SourcePitch);
+    Inc(Y);
+  end;
+end;
+
+procedure DrawBitmapTo565(
+    Dest: Pointer; Pitch, X, Y: Integer; Source: TGraphBufGR; const Clip: TRect; HalfAlpha: Boolean
+);
+var
+  Visible: TRect;
+  SX, SY, Width, Height: Integer;
+begin
+  if not Types.IntersectRect(Visible, Clip, Classes.Rect(X, Y, X + Source.Width, Y + Source.Height)) then
+    Exit;
+  SX := Visible.Left - X;
+  SY := Visible.Top - Y;
+  Width := Visible.Right - Visible.Left;
+  Height := Visible.Bottom - Visible.Top;
+  if Source.BytesPerPixel = 4 then
+    Ex_OKGR_AlphaSimpleBuf_Draw_16(Dest, Pitch, Visible.Left, Visible.Top, Source.GetPixels, Source.PitchBytes, SX, SY, Width, Height)
+  else if HalfAlpha then
+    Ex_OKGR_HACopy_XY_XY_16(Dest, Pitch, Visible.Left, Visible.Top, Source.GetPixels, Source.PitchBytes, SX, SY, Width, Height)
+  else
+    Ex_OKGR_Copy_XY_XY_WORD(Dest, Pitch, Visible.Left, Visible.Top, Source.GetPixels, Source.PitchBytes, SX, SY, Width, Height);
+end;
+
+procedure ExpandPaletteToBgra(
+    Dest: Pointer;
+    DestPitch: Integer;
+    Width, Height: Cardinal;
+    Source: Pointer;
+    SourcePitch: Integer;
+    Palette: Pointer
+);
+var
+  X, Y: Cardinal;
+  Color: Cardinal;
+begin
+  if (Width = 0) or (Height = 0) then
+    Exit;
+  // Read each RGBA entry once. GI palettes may start on an unaligned byte.
+  for Y := 0 to Height - 1 do
+  begin
+    for X := 0 to Width - 1 do
+    begin
+      Move((PByte(Palette) + PByte(Source)[X] * 4)^, Color, SizeOf(Color));
+{$IFDEF ENDIAN_BIG}
+      Color := (Color and $00FF00FF) or ((Color and $FF000000) shr 16) or ((Color and $0000FF00) shl 16);
+{$ELSE}
+      Color := (Color and $FF00FF00) or ((Color and $000000FF) shl 16) or ((Color and $00FF0000) shr 16);
+{$ENDIF}
+      Move(Color, (PByte(Dest) + X * 4)^, SizeOf(Color));
+    end;
+    Source := AddPointerOffset(Source, SourcePitch);
+    Dest := AddPointerOffset(Dest, DestPitch);
+  end;
+end;
+
+function IsVirtualKeyDown(Key: Integer): Boolean;
+begin
+  Result := GameKeyState(Key) and $8000 = $8000;
+end;
+
+function LookupLocalizedTextByKey(const Path: WideString): WideString;
+begin
+  Result := LanguageDataConfig.GetParamByPathOrMarker(Path);
+end;
+
+function LookupLocalizedTextOrEmpty(const Path: WideString): WideString;
+begin
+  if LanguageDataConfig.CountParamsByPath(Path) > 0 then
+    Result := LanguageDataConfig.GetParamByPathOrMarker(Path)
+  else
+    Result := '';
+end;
+
+function GiResourceVariant: Integer;
+begin
+  Result := 2;
+end;
+
+function GiResourceSuffix: WideString;
+begin
+  Result := '2';
+end;
+
+function GiScalePixels(Value: Integer): Integer;
+begin
+  Result := Value;
+end;
+
+function GiScalePixelsEx(Value, AlternateValue: Integer): Integer;
+begin
+  Result := Value;
+end;
+
+procedure WriteTextFileThreadSafe(FileName, Text: AnsiString);
+var
+  Stream: TFileStream;
+  Contents: AnsiString;
+begin
+  EnterCriticalSection(DebugTextFileLock);
+  try
+    Stream := TFileStream.Create(NativeGamePath(FileName), fmCreate);
+    try
+      Contents := Text + LineEnding;
+      Stream.WriteBuffer(Contents[1], Length(Contents));
+    finally
+      Stream.Free;
+    end;
+  finally
+    LeaveCriticalSection(DebugTextFileLock);
+  end;
+end;
+
+function IsInstallFeatureEnabled(const Path: WideString): Boolean;
+begin
+  if InstallConfig.CountParamsByPath(Path) < 1 then
+    Result := False
+  else
+    Result := ParseEnabledNameGI(InstallConfig.GetParamByPathOrMarker(Path));
+end;
+
+function AddCursorUnit: TCursorUnit;
+var
+  Cursor: TCursorUnit;
+begin
+  Cursor := TCursorUnit.Create;
+  if LastRegisteredCursor <> nil then
+    LastRegisteredCursor.Next := Cursor;
+  Cursor.Prev := LastRegisteredCursor;
+  Cursor.Next := nil;
+  LastRegisteredCursor := Cursor;
+  if FirstRegisteredCursor = nil then
+    FirstRegisteredCursor := Cursor;
+  Result := Cursor;
+end;
+
+procedure RemoveCursorUnit(Cursor: TCursorUnit);
+begin
+  if Cursor.Prev <> nil then
+    Cursor.Prev.Next := Cursor.Next;
+  if Cursor.Next <> nil then
+    Cursor.Next.Prev := Cursor.Prev;
+  if LastRegisteredCursor = Cursor then
+    LastRegisteredCursor := Cursor.Prev;
+  if FirstRegisteredCursor = Cursor then
+    FirstRegisteredCursor := Cursor.Next;
+  Cursor.Free;
+end;
+
+function FindCursorByName(const Name: WideString): TCursorUnit;
+var
+  Cursor: TCursorUnit;
+begin
+  Cursor := FirstRegisteredCursor;
+  while Cursor <> nil do
+  begin
+    if Cursor.Name = Name then
+    begin
+      Result := Cursor;
+      Exit;
+    end;
+    Cursor := Cursor.Next;
+  end;
+  raise Exception.Create('GR_CursorFind');
+end;
+
+procedure PostMouseMoveMessage;
+var
+  Point: TPoint;
+begin
+  GetGameMouse(Point);
+
+  PostGameMessage(WM_MOUSEMOVE, 0, Word(Point.X) or (Word(Point.Y) shl 16));
+end;
+
+function MeasureCpuClockMHz: Double;
+begin
+  Result := GameCpuClockMHz;
+end;
+
+{$IFDEF MSWINDOWS}
+function ReadRegistryText(Root: PtrUInt; KeyPath, ValueName, DefaultValue: WideString): WideString;
+var
+  Key: HKey;
+  ValueType: Cardinal;
+  Data: Pointer;
+  ByteCount: Cardinal;
+begin
+  if RegOpenKeyExA(Root, PAnsiChar(AnsiString(KeyPath)), 0, KEY_READ, Key) <> ERROR_SUCCESS then
+  begin
+    Result := DefaultValue;
+    Exit;
+  end;
+
+  ByteCount := 2048;
+  Data := AllocEC(ByteCount);
+  if RegQueryValueExA(Key, PAnsiChar(AnsiString(ValueName)), nil, @ValueType, Data, @ByteCount) <> ERROR_SUCCESS then
+  begin
+    Result := DefaultValue;
+    RegCloseKey(Key);
+    FreeEC(Data);
+    Exit;
+  end;
+
+  if ValueType <> REG_SZ then
+    Result := DefaultValue
+  else
+    Result := PAnsiChar(Data);
+  FreeEC(Data);
+  RegCloseKey(Key);
+end;
+
+{$ENDIF}
+
+procedure RaiseWideMessage(const Message: WideString);
+begin
+  raise Exception.Create(Message);
+end;
+
+function FormatUnixDateTime(Value: Cardinal): WideString;
+var
+  DateValue: TDateTime;
+begin
+  DateValue := UnixToDateTime(Value);
+  Result := DateTimeToStr(DateValue);
+end;
+
+procedure LoadInformationColorTags;
+var
+  Block: TBlockParEC;
+begin
+  InfoNameColorTag := DefaultInfoNameColorTag;
+  InfoHullSeriesColorTag := DefaultInfoHullSeriesColorTag;
+  if GameDataConfig.CountBlocks('StyleColor') > 0 then
+  begin
+    Block := GameDataConfig.GetBlock('StyleColor');
+    if Block.CountParamsByPath('InfoNameColor') > 0 then
+      InfoNameColorTag := '<color=' + Block.GetParamByPath('InfoNameColor') + '>';
+    if Block.CountParamsByPath('InfoHullSeriesColor') > 0 then
+      InfoHullSeriesColorTag := '<color=' + Block.GetParamByPath('InfoHullSeriesColor') + '>';
+  end;
+end;
+
+function GetStyleColorGI(StyleName: WideString; DefaultRed, DefaultGreen, DefaultBlue: Integer): Cardinal;
+var
+  Style: TBlockParEC;
+  ColorText: WideString;
+begin
+  if GameDataConfig.CountBlocks('StyleColor') > 0 then
+  begin
+    Style := GameDataConfig.GetBlock('StyleColor');
+    if Style.CountParamsByPath(StyleName) > 0 then
+    begin
+      ColorText := Style.GetParamByPath(StyleName);
+      Result :=
+          CurrentPixelFormat.PackRgb(
+              ExtractDigitsToIntW(ExtractDelimitedPartW(ColorText, 0, ',')),
+              ExtractDigitsToIntW(ExtractDelimitedPartW(ColorText, 1, ',')),
+              ExtractDigitsToIntW(ExtractDelimitedPartW(ColorText, 2, ','))
+          );
+      Exit;
+    end;
+  end;
+  Result := CurrentPixelFormat.PackRgb(DefaultRed, DefaultGreen, DefaultBlue);
+end;
+
+function GetStyleColorTagGI(StyleName: WideString; DefaultRed, DefaultGreen, DefaultBlue: Integer): WideString;
+var
+  Style: TBlockParEC;
+begin
+  if GameDataConfig.CountBlocks('StyleColor') > 0 then
+  begin
+    Style := GameDataConfig.GetBlock('StyleColor');
+    if Style.CountParamsByPath(StyleName) > 0 then
+    begin
+      Result := Style.GetParamByPath(StyleName);
+      Result := '<color=' + Style.GetParamByPath(StyleName) + '>';
+      Exit;
+    end;
+  end;
+  Result := '<color=' + IntToWideString(DefaultRed) + ',' + IntToWideString(DefaultGreen) + ',' + IntToWideString(DefaultBlue) + '>';
+end;
+
+function GetGameUserDirectory: WideString;
+begin
+  if CachedGameUserDirectory <> '' then
+    Exit(CachedGameUserDirectory);
+  if OverrideGameUserDirectory <> '' then
+    CachedGameUserDirectory := IncludeTrailingPathDelimiter(NativeGamePath(OverrideGameUserDirectory))
+  else
+    CachedGameUserDirectory := GameUserDirectory;
+  ForceDirectories(NativeGamePath(CachedGameUserDirectory));
+  Result := CachedGameUserDirectory;
+end;
+
+function ComputeMachineFingerprintCRC: Cardinal;
+var
+  Buffer: TBufEC;
+  ProcessorName: AnsiString;
+  Serial, Flags: Cardinal;
+begin
+{$IFDEF MSWINDOWS}
+  Serial := 0;
+  GetVolumeInformationA('c:\', nil, 0, @Serial, Flags, Flags, nil, 0);
+  ProcessorName :=
+      AnsiString(ReadRegistryText(HKEY_LOCAL_MACHINE, 'HARDWARE\DESCRIPTION\System\CentralProcessor\0', 'ProcessorNameString', ''));
+{$ELSE}
+  // The fingerprint is an integrity seed, not a hardware identifier on Unix.
+  Serial := 0;
+  ProcessorName := {$I %FPCTARGETCPU%} +':' + GetEnvironmentVariable('HOSTNAME');
+{$ENDIF}
+  Buffer := TBufEC.Create;
+  Buffer.AddInt32(Serial);
+  if Length(ProcessorName) > 0 then
+    Buffer.AddBytes(Pointer(ProcessorName), Length(ProcessorName));
+  Result := Buffer.ComputeCrc32;
+  Buffer.Clear;
+  Buffer.Free;
+end;
+
+function GetClipboardWideText: WideString;
+begin
+  Result := GetGameClipboard;
+end;
+
+procedure SetClipboardWideText(Text: WideString);
+begin
+  SetGameClipboard(Text);
+end;
+
+initialization
+  InitCriticalSection(DebugTextFileLock);
+
+finalization
+  DoneCriticalSection(DebugTextFileLock);
+
+end.

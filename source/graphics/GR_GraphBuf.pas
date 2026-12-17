@@ -1,0 +1,2029 @@
+unit GR_GraphBuf;
+
+{$I GameOptions.inc}
+{$POINTERMATH ON}
+
+interface
+
+uses
+  EC_Buf,
+  EC_Struct,
+  GameGraphics,
+  Types;
+
+type
+
+  TGraphBufGR = class;
+
+  TPixelFormatGR = class;
+
+  PointerToTColorBGRA = ^TColorBGRA;
+
+  PointerToTColorRGB = ^TColorRGB;
+
+  PointerToTColorRGBA = ^TColorRGBA;
+
+  PointerToTColorRGBAArray = ^TColorRGBAArray;
+
+  PointerToTPixelWordsGR = ^TPixelWordsGR;
+
+  TPixelFormatGR = class(TObject)
+    RedMask: Cardinal;
+    GreenMask: Cardinal;
+    BlueMask: Cardinal;
+    AlphaMask: Cardinal;
+    RedShift: Cardinal;
+    GreenShift: Cardinal;
+    BlueShift: Cardinal;
+    AlphaShift: Cardinal;
+    RedLevels: Cardinal;
+    GreenLevels: Cardinal;
+    BlueLevels: Cardinal;
+    AlphaLevels: Cardinal;
+    RedBits: Cardinal;
+    GreenBits: Cardinal;
+    BlueBits: Cardinal;
+    AlphaBits: Cardinal;
+    BytesPerPixel: Integer;
+    TotalChannelBits: Cardinal;
+    procedure RebuildChannelMetrics;
+    function PackRgbBytes(Red: Byte; Green: Byte; Blue: Byte): Cardinal;
+    function PackRgb(Red: Integer; Green: Integer; Blue: Integer): Cardinal;
+    function PackNormalizedRgb(Red: Double; Green: Double; Blue: Double): Cardinal;
+    function InterpolateRgb(First: Cardinal; Second: Cardinal; Amount: Single): Cardinal;
+    function UnpackRed(Color: Cardinal): Byte;
+    function UnpackGreen(Color: Cardinal): Byte;
+    function UnpackBlue(Color: Cardinal): Byte;
+  end;
+
+  TColorRGB = packed record
+    R: Byte;
+    G: Byte;
+    B: Byte;
+  end;
+
+  PColorRGB = PointerToTColorRGB;
+
+  TColorRGBA = packed record
+    R: Byte;
+    G: Byte;
+    B: Byte;
+    A: Byte;
+  end;
+
+  PColorRGBA = PointerToTColorRGBA;
+
+  TColorRGBAArray = array[0..0] of TColorRGBA;
+
+  PColorRGBAArray = PointerToTColorRGBAArray;
+
+  TColorBGRA = packed record
+    B: Byte;
+    G: Byte;
+    R: Byte;
+    A: Byte;
+  end;
+
+  PColorBGRA = PointerToTColorBGRA;
+
+  TPixelWordsGR = array[0..0] of Word;
+
+  PPixelWordsGR = PointerToTPixelWordsGR;
+
+  TGraphBufGR = class(TObjectEx)
+  private
+    procedure AllocatePixels(W, H, Pitch: Integer; Format: TGamePixelFormat);
+    function NewPixelsFor(W, H, PixelSize: Integer; out Image: IGameImage; out Pitch: Integer): Pointer;
+    procedure ReplacePixels(Data: Pointer; W, H, Pitch, PixelSize: Integer; const Image: IGameImage = nil);
+  public
+    Width: Integer;
+    Height: Integer;
+    // Logical display extent; Width/Height remain the captured raster dimensions.
+    ScreenSnapshotSize: TPoint;
+    PitchBytes: Integer;
+    Pixels: Pointer;
+    BitsPerPixel: Integer;
+    BytesPerPixel: Integer;
+    UseTexture: Boolean;
+    UsesTextureStorage: Boolean;
+    Texture: IGameImage;
+    TextureLocked: Boolean;
+    TextureLockedReadOnly: Boolean;
+    constructor Create(AUseTexture: Boolean);
+    destructor Destroy; override;
+    procedure Clear;
+    function HasPixels: Boolean;
+    function GetPixels: Pointer;
+    procedure AllocateNative(Width: Integer; Height: Integer);
+    procedure AllocateNativePitch(Width: Integer; Height: Integer; PitchBytes: Integer);
+    procedure AllocateRgbaTight(Width: Integer; Height: Integer);
+    procedure AllocateRgba(Width: Integer; Height: Integer; PitchBytes: Integer);
+    procedure AllocateRgbTight(Width: Integer; Height: Integer);
+    procedure AllocateRgb(Width: Integer; Height: Integer; PitchBytes: Integer);
+    procedure AllocateGrayscale(Width: Integer; Height: Integer);
+    procedure LoadImage(Buffer: TBufEC);
+    procedure LoadImageRgba(Buffer: TBufEC);
+    procedure LoadImageRgb(Buffer: TBufEC);
+    procedure LoadImageGrayscale(Buffer: TBufEC);
+    procedure SetPixel16(X: Integer; Y: Integer; Color: Cardinal);
+    procedure BlendPixel16(X: Integer; Y: Integer; Color: Cardinal; Alpha: Byte);
+    function GetPixel32(X: Integer; Y: Integer): Cardinal;
+    procedure DrawHorizontalLine16(X: Integer; Y: Integer; Count: Integer; Color: Cardinal);
+    procedure DrawVerticalLine16(X: Integer; Y: Integer; Count: Integer; Color: Cardinal);
+    procedure DrawHorizontalLine16Clipped(X: Integer; Y: Integer; Count: Integer; Color: Cardinal; Clip: TRect);
+    procedure DrawVerticalLine16Clipped(X: Integer; Y: Integer; Count: Integer; Color: Cardinal; Clip: TRect);
+    procedure DrawLine16(First: TPoint; Last: TPoint; Color: Cardinal);
+    procedure DrawLine16Clipped(First: TPoint; Last: TPoint; Color: Cardinal; Clip: TRect);
+    procedure DrawAntialiasedLine(FirstPoint: TPoint; SecondPoint: TPoint; Color: Cardinal);
+    procedure ClearPixels;
+    procedure FillPixels(Value: Byte);
+    procedure FillRect32(Rect: TRect; Color: Cardinal);
+    procedure ScaleAlpha(Rect: TRect; Alpha: Byte);
+    procedure RotateLeft16;
+    procedure Stretch16(Width: Cardinal; Height: Cardinal);
+    procedure ConvertRgbTo565;
+    procedure DrawCircle8(Center: TPoint; Radius: Integer; OutlineColor: Cardinal; FillColor: Cardinal; Clip: TRect);
+    procedure ApplyOperations(const Operations: WideString);
+    procedure RescaleRgb(Width: Integer; Height: Integer);
+    procedure RescaleRgba(Width: Integer; Height: Integer; Filter: Integer);
+    procedure RescaleBilinearRgba(Width: Integer; Height: Integer);
+    procedure FillPolygon32(Points: array of TPoint; Color: Cardinal);
+    function GetPixelCentroid: TPoint;
+    procedure CopyRect32(Dest: TPoint; Source: TGraphBufGR; Rect: TRect);
+    procedure BlendRect32(Dest: TPoint; Source: TGraphBufGR; Rect: TRect);
+    procedure MakeShadow;
+    procedure SaveToBuffer(Buffer: TBufEC);
+    procedure LoadFromBuffer(Buffer: TBufEC);
+    procedure SavePng(FileName: WideString);
+    procedure SaveBmp(FileName: WideString);
+    procedure SaveJpeg(FileName: WideString; Quality: Integer);
+    procedure DrawNinePatch(
+        X: Integer;
+        Y: Integer;
+        Width: Integer;
+        Height: Integer;
+        Source: TGraphBufGR;
+        SourceRect: TRect;
+        Borders: TRect
+    );
+    procedure RescaleWithAspect(
+        Width: Cardinal;
+        Height: Cardinal;
+        CropToAspect: Boolean;
+        HorizontalAlign: Integer;
+        VerticalAlign: Integer;
+        Filter: Integer
+    );
+    procedure RescaleRgbaLinear(Width: Cardinal; Height: Cardinal; CropToAspect: Boolean; HorizontalAlign: Integer; VerticalAlign: Integer);
+    procedure Crop(Rect: TRect);
+    procedure AdjustBrightness(Percent: Integer);
+    procedure ConvertToGrayscale;
+    function GetTexture: IGameImage;
+    procedure LoadFromSnapshot(const Snapshot: IGameImage);
+    procedure LoadFromScreen(NativeResolution: Boolean = False);
+    procedure LockTexture(ReadOnly: Boolean);
+    procedure UnlockTexture;
+    procedure ConvertBgraToRgb24;
+    procedure DrawAntialiasedCircle16(Center: TPoint; Radius: Integer; Color: Cardinal; Clip: TRect);
+  end;
+
+procedure SaveGameScreenshot(const Snapshot: IGameImage);
+
+implementation
+
+uses
+  GameDiagnostics,
+  EC_OKGF,
+  EC_Mem,
+  GR_DX,
+  GR_Main,
+  EC_Str,
+  GlobalsV,
+  Math,
+  SysUtils,
+  Classes,
+  FPImage,
+  FPWriteJPEG,
+  GameSystem;
+
+procedure TPixelFormatGR.RebuildChannelMetrics;
+var
+  Mask: Cardinal;
+begin
+  RedShift := 0;
+  RedBits := 0;
+  RedLevels := 0;
+  GreenShift := 0;
+  GreenBits := 0;
+  GreenLevels := 0;
+  BlueShift := 0;
+  BlueBits := 0;
+  BlueLevels := 0;
+  AlphaShift := 0;
+  AlphaBits := 0;
+  AlphaLevels := 0;
+  if RedMask <> 0 then
+  begin
+    Mask := RedMask;
+    while Mask and 1 = 0 do
+    begin
+      Inc(RedShift);
+      Mask := Mask shr 1;
+    end;
+    while Mask and 1 <> 0 do
+    begin
+      Inc(RedBits);
+      Mask := Mask shr 1;
+    end;
+    RedLevels := 1 shl RedBits;
+  end;
+  if GreenMask <> 0 then
+  begin
+    Mask := GreenMask;
+    while Mask and 1 = 0 do
+    begin
+      Inc(GreenShift);
+      Mask := Mask shr 1;
+    end;
+    while Mask and 1 <> 0 do
+    begin
+      Inc(GreenBits);
+      Mask := Mask shr 1;
+    end;
+    GreenLevels := 1 shl GreenBits;
+  end;
+  if BlueMask <> 0 then
+  begin
+    Mask := BlueMask;
+    while Mask and 1 = 0 do
+    begin
+      Inc(BlueShift);
+      Mask := Mask shr 1;
+    end;
+    while Mask and 1 <> 0 do
+    begin
+      Inc(BlueBits);
+      Mask := Mask shr 1;
+    end;
+    BlueLevels := 1 shl BlueBits;
+  end;
+  if AlphaMask <> 0 then
+  begin
+    Mask := AlphaMask;
+    while Mask and 1 = 0 do
+    begin
+      Inc(AlphaShift);
+      Mask := Mask shr 1;
+    end;
+    while Mask and 1 <> 0 do
+    begin
+      Inc(AlphaBits);
+      Mask := Mask shr 1;
+    end;
+    AlphaLevels := 1 shl AlphaBits;
+  end;
+  TotalChannelBits := RedBits + GreenBits + BlueBits + AlphaBits;
+end;
+
+function TPixelFormatGR.PackRgbBytes(Red, Green, Blue: Byte): Cardinal;
+begin
+  Result := PackNormalizedRgb(Red / 255, Green / 255, Blue / 255);
+end;
+
+function TPixelFormatGR.PackRgb(Red, Green, Blue: Integer): Cardinal;
+begin
+  Result := PackNormalizedRgb(Red / 255, Green / 255, Blue / 255);
+end;
+
+function TPixelFormatGR.PackNormalizedRgb(Red, Green, Blue: Double): Cardinal;
+begin
+  Result :=
+      (Cardinal(Trunc(Red * (RedLevels - 1))) shl RedShift)
+          or (Cardinal(Trunc(Green * (GreenLevels - 1))) shl GreenShift)
+          or (Cardinal(Trunc(Blue * (BlueLevels - 1))) shl BlueShift);
+end;
+
+function TPixelFormatGR.InterpolateRgb(First, Second: Cardinal; Amount: Single): Cardinal;
+var
+  R1, G1, B1, R2, G2, B2: Integer;
+begin
+  R1 := (First shr RedShift) mod RedLevels;
+  G1 := (First shr GreenShift) mod GreenLevels;
+  B1 := (First shr BlueShift) mod BlueLevels;
+  R2 := (Second shr RedShift) mod RedLevels;
+  G2 := (Second shr GreenShift) mod GreenLevels;
+  B2 := (Second shr BlueShift) mod BlueLevels;
+  Result :=
+      (Cardinal(Trunc(R1 + (R2 - R1) * Amount)) shl RedShift)
+          or (Cardinal(Trunc(G1 + (G2 - G1) * Amount)) shl GreenShift)
+          or (Cardinal(Trunc(B1 + (B2 - B1) * Amount)) shl BlueShift);
+end;
+
+function TPixelFormatGR.UnpackRed(Color: Cardinal): Byte;
+begin
+  if TotalChannelBits = 16 then
+    Result := Color shr 8
+  else
+    Result := Color shr 7;
+end;
+
+function TPixelFormatGR.UnpackGreen(Color: Cardinal): Byte;
+begin
+  if TotalChannelBits = 16 then
+    Result := Color shr 3
+  else
+    Result := Color shr 2;
+end;
+
+function TPixelFormatGR.UnpackBlue(Color: Cardinal): Byte;
+begin
+  Result := Byte(Color) shl 3;
+end;
+
+constructor TGraphBufGR.Create(AUseTexture: Boolean);
+begin
+  inherited Create;
+  UseTexture := AUseTexture;
+end;
+
+destructor TGraphBufGR.Destroy;
+begin
+  Clear;
+  inherited Destroy;
+end;
+
+procedure TGraphBufGR.Clear;
+begin
+  UnlockTexture;
+  if not UsesTextureStorage and (Pixels <> nil) then
+    FreeEC(Pixels);
+  Pixels := nil;
+  Texture := nil;
+  UsesTextureStorage := False;
+  Width := 0;
+  Height := 0;
+  ScreenSnapshotSize := Classes.Point(0, 0);
+  PitchBytes := 0;
+  BitsPerPixel := 0;
+  BytesPerPixel := 0;
+end;
+
+function TGraphBufGR.HasPixels: Boolean;
+begin
+  Result := (Width > 0) and (Height > 0) and ((Pixels <> nil) or (UsesTextureStorage and (Texture <> nil)));
+end;
+
+function TGraphBufGR.GetPixels: Pointer;
+begin
+  LockTexture(False);
+  Result := Pixels;
+end;
+
+procedure TGraphBufGR.AllocateNative(Width, Height: Integer);
+begin
+  AllocateNativePitch(Width, Height, (CurrentPixelFormat.BytesPerPixel * Width + 3) and not 3);
+end;
+
+procedure TGraphBufGR.AllocateNativePitch(Width, Height, PitchBytes: Integer);
+begin
+  AllocatePixels(Width, Height, PitchBytes, pfRGB565);
+end;
+
+procedure TGraphBufGR.AllocatePixels(W, H, Pitch: Integer; Format: TGamePixelFormat);
+begin
+  Clear;
+  Width := W;
+  Height := H;
+  if Format = pfRGB565 then
+    BytesPerPixel := SizeOf(Word)
+  else
+    BytesPerPixel := SizeOf(TColorRGBA);
+  BitsPerPixel := BytesPerPixel * 8;
+  if UseTexture then
+  begin
+    Texture := GR_CreateTexture(W, H, Format);
+    UsesTextureStorage := Texture <> nil;
+    if UsesTextureStorage then
+      PitchBytes := Texture.Pitch;
+  end
+  else
+  begin
+    PitchBytes := Pitch;
+    Pixels := AllocEC(H * Pitch);
+  end;
+end;
+
+// Conversions and crops read the old buffer while filling the replacement.
+// Only 16- and 32-bit pixels have a native texture representation.
+function TGraphBufGR.NewPixelsFor(W, H, PixelSize: Integer; out Image: IGameImage; out Pitch: Integer): Pointer;
+var
+  Data: TGamePixels;
+begin
+  Image := nil;
+  if UseTexture then
+    case PixelSize of
+      2: Image := GR_CreateTexture(W, H, pfRGB565);
+      4: Image := GR_CreateTexture(W, H, pfARGB8888);
+    end;
+  if Image <> nil then
+  begin
+    Image.Lock(Data);
+    Pitch := Data.Pitch;
+    Result := Data.Bits;
+  end
+  else
+  begin
+    Pitch := W * PixelSize;
+    Result := AllocEC(H * Pitch);
+  end;
+end;
+
+procedure TGraphBufGR.ReplacePixels(Data: Pointer; W, H, Pitch, PixelSize: Integer; const Image: IGameImage);
+begin
+  Clear;
+  Width := W;
+  Height := H;
+  PitchBytes := Pitch;
+  BytesPerPixel := PixelSize;
+  BitsPerPixel := PixelSize * 8;
+  UsesTextureStorage := Image <> nil;
+  if UsesTextureStorage then
+  begin
+    Image.Unlock;
+    Texture := Image;
+  end
+  else
+    Pixels := Data;
+end;
+
+procedure TGraphBufGR.AllocateRgbaTight(Width, Height: Integer);
+begin
+  AllocatePixels(Width, Height, Width * SizeOf(TColorRGBA), pfARGB8888);
+end;
+
+procedure TGraphBufGR.AllocateRgba(Width, Height, PitchBytes: Integer);
+begin
+  AllocatePixels(Width, Height, PitchBytes, pfARGB8888);
+end;
+
+procedure TGraphBufGR.AllocateRgbTight(Width, Height: Integer);
+begin
+  Clear;
+  Self.Width := Width;
+  Self.Height := Height;
+  BitsPerPixel := 24;
+  BytesPerPixel := 3;
+  Self.PitchBytes := Width * 3;
+  Pixels := AllocEC(Self.PitchBytes * Self.Height);
+end;
+
+procedure TGraphBufGR.AllocateRgb(Width, Height, PitchBytes: Integer);
+begin
+  Clear;
+  Self.Width := Width;
+  Self.Height := Height;
+  BitsPerPixel := 24;
+  BytesPerPixel := 3;
+  Self.PitchBytes := PitchBytes;
+  Pixels := AllocEC(Self.PitchBytes * Self.Height);
+end;
+
+procedure TGraphBufGR.AllocateGrayscale(Width, Height: Integer);
+begin
+  Clear;
+  Self.Width := Width;
+  Self.Height := Height;
+  BitsPerPixel := 8;
+  BytesPerPixel := 1;
+  Self.PitchBytes := Width;
+  if Self.PitchBytes and 3 <> 0 then
+    Self.PitchBytes := Self.PitchBytes + 4 - (Self.PitchBytes and 3);
+  Pixels := AllocEC(Self.PitchBytes * Self.Height);
+  if (Self.PitchBytes and 3 <> 0) or (PtrUInt(Pixels) and 3 <> 0) then
+    raise Exception.Create('TGraphBufGR.CreateBYTE');
+end;
+
+procedure TGraphBufGR.LoadImage(Buffer: TBufEC);
+var
+  Context: POkgfReadContext;
+begin
+  Clear;
+  Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBuf. Error load file 1 (buf size=' + IntToWideString(Buffer.DataSize) + ')');
+  AllocateNative(Width, Height);
+  Context :=
+      Pointer(
+          ReadImagePixels(
+              Context,
+              GetPixels,
+              PitchBytes,
+              CurrentPixelFormat.RedMask,
+              CurrentPixelFormat.GreenMask,
+              CurrentPixelFormat.BlueMask,
+              CurrentPixelFormat.AlphaMask,
+              CurrentPixelFormat.BytesPerPixel
+          )
+      );
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBuf. Error load file 2 (buf size=' + IntToWideString(Buffer.DataSize) + ')');
+end;
+
+procedure TGraphBufGR.LoadImageRgba(Buffer: TBufEC);
+var
+  Context: POkgfReadContext;
+begin
+  Clear;
+  Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBufRGBA. Error load file');
+  AllocateRgbaTight(Width, Height);
+  Context := Pointer(ReadImagePixels(Context, GetPixels, PitchBytes, $FF0000, $FF00, $FF, $FF000000, 4));
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBufRGBA. Error load file');
+end;
+
+procedure TGraphBufGR.LoadImageRgb(Buffer: TBufEC);
+var
+  Context: POkgfReadContext;
+begin
+  Clear;
+  Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBufRGB. Error load file');
+  AllocateRgbTight(Width, Height);
+  Context := Pointer(ReadImagePixels(Context, GetPixels, PitchBytes, $FF, $FF00, $FF0000, 0, 3));
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBufRGB. Error load file');
+end;
+
+procedure TGraphBufGR.LoadImageGrayscale(Buffer: TBufEC);
+var
+  Context: POkgfReadContext;
+begin
+  Clear;
+  Context := BeginImageRead(Buffer.Data, Buffer.DataSize, Width, Height);
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBufGrayscale. Error load file');
+  AllocateGrayscale(Width, Height);
+  Context := Pointer(ReadImagePixels(Context, GetPixels, PitchBytes, $FF, 0, 0, 0, 1));
+  if Context = nil then
+    raise Exception.Create('TGraphBufGR.LoadFromBufGrayscale. Error load file');
+end;
+
+procedure TGraphBufGR.SetPixel16(X, Y: Integer; Color: Cardinal);
+var
+  Data: PByteArray;
+  Pixel: PWord;
+begin
+  LockTexture(False);
+  Data := Pixels;
+  Pixel := @Data^[Y * PitchBytes + X * SizeOf(Word)];
+  Pixel^ := Color;
+end;
+
+procedure TGraphBufGR.BlendPixel16(X, Y: Integer; Color: Cardinal; Alpha: Byte);
+begin
+  LockTexture(False);
+  GR_Main.BlendPixel16(AddPointerOffset(Pixels, Y * PitchBytes + X * SizeOf(Word)), Color, Alpha);
+end;
+
+function TGraphBufGR.GetPixel32(X, Y: Integer): Cardinal;
+begin
+  LockTexture(True);
+  Result := ReadDWordEC(AddPointerOffset(Pixels, Y * PitchBytes + X * SizeOf(TColorRGBA)));
+end;
+
+procedure TGraphBufGR.DrawHorizontalLine16(X, Y, Count: Integer; Color: Cardinal);
+begin
+  if Count = 0 then
+    Exit;
+  if Count < 0 then
+  begin
+    X := X + Count + 1;
+    Count := -Count;
+  end;
+  LockTexture(False);
+  // The original REP STOSW clobbered EDI. Pascal preserves callee-saved registers.
+  FillWord(PByte(PAnsiChar(Pixels) + Y * PitchBytes + X * SizeOf(Word))^, Count, Word(Color));
+end;
+
+procedure TGraphBufGR.DrawVerticalLine16(X, Y, Count: Integer; Color: Cardinal);
+var
+  Data: PByte;
+  Index: Integer;
+begin
+  if Count = 0 then
+    Exit;
+  if Count < 0 then
+  begin
+    Y := Y + Count + 1;
+    Count := -Count;
+  end;
+  LockTexture(False);
+  Data := PByte(PAnsiChar(Pixels) + Y * PitchBytes + X * SizeOf(Word));
+  // The original loop clobbered EDI and EBX. Pascal preserves callee-saved registers.
+  for Index := 1 to Count do
+  begin
+    WriteWordEC(Data, Word(Color));
+    Inc(Data, PitchBytes);
+  end;
+end;
+
+procedure TGraphBufGR.DrawHorizontalLine16Clipped(X, Y, Count: Integer; Color: Cardinal; Clip: TRect);
+begin
+  if Count = 0 then
+    Exit;
+  if Count < 0 then
+  begin
+    X := X + Count + 1;
+    Count := -Count;
+  end;
+  if (Y < Clip.Top) or (Y >= Clip.Bottom) or (X >= Clip.Right) or (X + Count <= Clip.Left) then
+    Exit;
+  if X < Clip.Left then
+  begin
+    Dec(Count, Clip.Left - X);
+    X := Clip.Left;
+  end;
+  if X + Count > Clip.Right then
+    Dec(Count, X + Count - Clip.Right);
+  DrawHorizontalLine16(X, Y, Count, Color);
+end;
+
+procedure TGraphBufGR.DrawVerticalLine16Clipped(X, Y, Count: Integer; Color: Cardinal; Clip: TRect);
+begin
+  if Count = 0 then
+    Exit;
+  if Count < 0 then
+  begin
+    Y := Y + Count + 1;
+    Count := -Count;
+  end;
+  if (X < Clip.Left) or (X >= Clip.Right) or (Y >= Clip.Bottom) or (Y + Count <= Clip.Top) then
+    Exit;
+  if Y < Clip.Top then
+  begin
+    Dec(Count, Clip.Top - Y);
+    Y := Clip.Top;
+  end;
+  if Y + Count > Clip.Bottom then
+    Dec(Count, Y + Count - Clip.Bottom);
+  DrawVerticalLine16(X, Y, Count, Color);
+end;
+
+procedure TGraphBufGR.DrawLine16(First, Last: TPoint; Color: Cardinal);
+begin
+  if First.Y = Last.Y then
+    DrawHorizontalLine16(First.X, First.Y, Last.X - First.X + 1, Color)
+  else if First.X = Last.X then
+    DrawVerticalLine16(First.X, First.Y, Last.Y - First.Y + 1, Color)
+  else
+  begin
+    LockTexture(False);
+    Ex_OKGR_Line_Draw_WORD(Pixels, PitchBytes, First.X, First.Y, Last.X, Last.Y, Color);
+  end;
+end;
+
+procedure TGraphBufGR.DrawLine16Clipped(First, Last: TPoint; Color: Cardinal; Clip: TRect);
+var
+  InclusiveClip: TRect;
+begin
+  if (First.X >= Clip.Left)
+      and (First.Y >= Clip.Top)
+      and (First.X < Clip.Right)
+      and (First.Y < Clip.Bottom)
+      and (Last.X >= Clip.Left)
+      and (Last.Y >= Clip.Top)
+      and (Last.X < Clip.Right)
+      and (Last.Y < Clip.Bottom) then
+    DrawLine16(First, Last, Color)
+  else if First.Y = Last.Y then
+    DrawHorizontalLine16Clipped(First.X, First.Y, Last.X - First.X + 1, Color, Clip)
+  else if First.X = Last.X then
+    DrawVerticalLine16Clipped(First.X, First.Y, Last.Y - First.Y + 1, Color, Clip)
+  else
+  begin
+    InclusiveClip.Left := Clip.Left;
+    InclusiveClip.Top := Clip.Top;
+    InclusiveClip.Right := Clip.Right - 1;
+    InclusiveClip.Bottom := Clip.Bottom - 1;
+    LockTexture(False);
+    Ex_OKGR_Line_DrawClip_WORD(Pixels, PitchBytes, First.X, First.Y, Last.X, Last.Y, Color, InclusiveClip);
+  end;
+end;
+
+procedure TGraphBufGR.DrawAntialiasedLine(FirstPoint, SecondPoint: TPoint; Color: Cardinal);
+var
+  Slope, DX, DY, Gap, EndX, EndY, InterY, Coverage1, Coverage2: Double;
+  X, FirstX, LastX, FirstY, LastY: Integer;
+  Steep: Boolean;
+  Temp, X1, Y1, X2, Y2: Double;
+
+  function LineFraction(Value: Double): Double;
+  begin
+    Result := Value - Floor(Value);
+  end;
+
+  procedure PlotLinePixel(X, Y: Integer; Color: Cardinal; Alpha: Integer);
+  var
+    Source, Dest: PColorRGBA;
+    Denominator: Cardinal;
+
+    function BlendLineChannel(DestColor, DestAlpha, SourceColor, SourceAlpha, Denominator: Cardinal): Cardinal;
+    begin
+      Result := ((255 - SourceAlpha) * DestColor * DestAlpha + SourceAlpha * SourceColor * 255) div Denominator;
+    end;
+
+  begin
+    if (Alpha = 0) or (X < 0) or (Y < 0) or (Cardinal(Width) <= Cardinal(X)) or (Cardinal(Height) <= Cardinal(Y)) then
+      Exit;
+    Source := @Color;
+    Source.A := Alpha;
+    Dest := AddPointerOffset(Pixels, PitchBytes * Y + X * SizeOf(TColorRGBA));
+    if (Dest.A = 0) or (Source.A = 255) then
+      Dest^ := Source^
+    else if Dest.A = 255 then
+    begin
+      Dest.R := ((255 - Source.A) * Dest.R + Source.R * Source.A) div 255;
+      Dest.G := ((255 - Source.A) * Dest.G + Source.G * Source.A) div 255;
+      Dest.B := ((255 - Source.A) * Dest.B + Source.B * Source.A) div 255;
+    end
+    else
+    begin
+      Denominator := 255 * 255 - (255 - Source.A) * (255 - Dest.A);
+      Dest.R := BlendLineChannel(Dest.R, Dest.A, Source.R, Source.A, Denominator);
+      Dest.G := BlendLineChannel(Dest.G, Dest.A, Source.G, Source.A, Denominator);
+      Dest.B := BlendLineChannel(Dest.B, Dest.A, Source.B, Source.A, Denominator);
+    end;
+  end;
+
+begin
+  LockTexture(False);
+  X1 := FirstPoint.X;
+  Y1 := FirstPoint.Y;
+  X2 := SecondPoint.X;
+  Y2 := SecondPoint.Y;
+  DX := X2 - X1;
+  DY := Y2 - Y1;
+  if (DX = 0) and (DY = 0) then
+    Exit;
+  if Abs(DX) > Abs(DY) then
+    Steep := False
+  else
+  begin
+    Steep := True;
+    Temp := X1;
+    X1 := Y1;
+    Y1 := Temp;
+    Temp := X2;
+    X2 := Y2;
+    Y2 := Temp;
+    Temp := DX;
+    DX := DY;
+    DY := Temp;
+  end;
+  if X1 > X2 then
+  begin
+    Temp := X1;
+    X1 := X2;
+    X2 := Temp;
+    Temp := Y1;
+    Y1 := Y2;
+    Y2 := Temp;
+    DX := X2 - X1;
+    DY := Y2 - Y1;
+  end;
+  Slope := DY / DX;
+  EndX := Floor(X1 + 0.5);
+  EndY := Y1 + (EndX - X1) * Slope;
+  Gap := 1 - LineFraction(X1 + 0.5);
+  FirstX := Floor(X1 + 0.5);
+  FirstY := Floor(EndY);
+  Coverage1 := (1 - LineFraction(EndY)) * Gap;
+  Coverage2 := LineFraction(EndY) * Gap;
+  if Steep then
+  begin
+    PlotLinePixel(FirstY, FirstX, Color, Ceil(Coverage1 * 255));
+    PlotLinePixel(FirstY + 1, FirstX, Color, Ceil(Coverage2 * 255));
+  end
+  else
+  begin
+    PlotLinePixel(FirstX, FirstY, Color, Ceil(Coverage1 * 255));
+    PlotLinePixel(FirstX, FirstY + 1, Color, Ceil(Coverage2 * 255));
+  end;
+  X := FirstX + 1;
+  InterY := EndY + Slope;
+  EndX := Floor(X2 + 0.5);
+  EndY := Y2 + (EndX - X2) * Slope;
+  Gap := 1 - LineFraction(X2 - 0.5);
+  LastX := Floor(X2 + 0.5);
+  LastY := Floor(EndY);
+  while LastX - 1 >= X do
+  begin
+    Coverage1 := 1 - LineFraction(InterY);
+    Coverage2 := LineFraction(InterY);
+    if Steep then
+    begin
+      PlotLinePixel(Floor(InterY), X, Color, Ceil(Coverage1 * 255));
+      PlotLinePixel(Floor(InterY) + 1, X, Color, Ceil(Coverage2 * 255));
+    end
+    else
+    begin
+      PlotLinePixel(X, Floor(InterY), Color, Ceil(Coverage1 * 255));
+      PlotLinePixel(X, Floor(InterY) + 1, Color, Ceil(Coverage2 * 255));
+    end;
+    InterY := InterY + Slope;
+    Inc(X);
+  end;
+  Coverage1 := (1 - LineFraction(EndY)) * Gap;
+  Coverage2 := LineFraction(EndY) * Gap;
+  if Steep then
+  begin
+    PlotLinePixel(LastY, LastX, Color, Ceil(Coverage1 * 255));
+    PlotLinePixel(LastY + 1, LastX, Color, Ceil(Coverage2 * 255));
+  end
+  else
+  begin
+    PlotLinePixel(LastX, LastY, Color, Ceil(Coverage1 * 255));
+    PlotLinePixel(LastX, LastY + 1, Color, Ceil(Coverage2 * 255));
+  end;
+end;
+
+procedure TGraphBufGR.ClearPixels;
+begin
+  LockTexture(False);
+  FillChar(Pixels^, PitchBytes * Height, 0);
+end;
+
+procedure TGraphBufGR.FillPixels(Value: Byte);
+begin
+  LockTexture(False);
+  System.FillChar(Pixels^, PitchBytes * Height, Value);
+end;
+
+procedure TGraphBufGR.FillRect32(Rect: TRect; Color: Cardinal);
+var
+  Data: PByte;
+  Rows, Columns, Row: Integer;
+begin
+  LockTexture(False);
+  Columns := Rect.Right - Rect.Left;
+  Rows := Rect.Bottom - Rect.Top;
+  if Columns <= 0 then
+    Exit;
+  Data := PByte(PAnsiChar(Pixels) + Rect.Top * PitchBytes + Rect.Left * SizeOf(TColorRGBA));
+  for Row := 1 to Rows do
+  begin
+    FillDWord(Data^, Columns, Color);
+    Inc(Data, PitchBytes);
+  end;
+end;
+
+procedure TGraphBufGR.ScaleAlpha(Rect: TRect; Alpha: Byte);
+var
+  Data, Table: PByte;
+  Rows, Columns, Row, Column, RowSkip: Integer;
+begin
+  LockTexture(False);
+  Columns := Rect.Right - Rect.Left;
+  Rows := Rect.Bottom - Rect.Top;
+  RowSkip := PitchBytes - Columns * SizeOf(TColorRGBA);
+  Data := PByte(PAnsiChar(Pixels) + Rect.Top * PitchBytes + Rect.Left * SizeOf(TColorRGBA) + 3);
+  Table := PByte(PAnsiChar(Ex_OKGF_MulTable256x256) + (Integer(Alpha) shl 8));
+  for Row := 1 to Rows do
+  begin
+    for Column := 1 to Columns do
+    begin
+      Data^ := Table[Data^];
+      Inc(Data, SizeOf(TColorRGBA));
+    end;
+    Inc(Data, RowSkip);
+  end;
+end;
+
+procedure TGraphBufGR.RotateLeft16;
+var
+  X, Y: Integer;
+  Source: Pointer;
+  DestRows: Integer;
+  Dest, NewPixels: Pointer;
+  NewWidth, NewHeight, NewPitch: Integer;
+begin
+  if (Width <= 0) or (Height <= 0) then
+    Exit;
+  NewWidth := Height;
+  NewHeight := Width;
+  NewPitch := NewWidth * SizeOf(Word);
+  NewPixels := AllocEC(NewHeight * NewPitch);
+  LockTexture(True);
+  Source := Pixels;
+  Y := Height;
+  DestRows := NewHeight;
+  Dest := AddPointerOffset(NewPixels, (NewHeight - 1) * NewPitch);
+  while Y > 0 do
+  begin
+    X := Width;
+    while X > 0 do
+    begin
+      WriteWordEC(Dest, ReadWordEC(Source));
+      Dec(DestRows);
+      Dest := AddPointerOffset(Dest, -NewPitch);
+      if DestRows <= 0 then
+      begin
+        DestRows := NewHeight;
+        Dest := AddPointerOffset(Dest, NewPitch * NewHeight + SizeOf(Word));
+      end;
+      Source := AddPointerOffset(Source, SizeOf(Word));
+      Dec(X);
+    end;
+    Source := AddPointerOffset(Source, PitchBytes - Width * SizeOf(Word));
+    Dec(Y);
+  end;
+  ReplacePixels(NewPixels, NewWidth, NewHeight, NewPitch, SizeOf(Word));
+end;
+
+procedure TGraphBufGR.Stretch16(Width, Height: Cardinal);
+var
+  Data: Pointer;
+  X, Y: Cardinal;
+  SourceRow, DestRow: PWord;
+begin
+  if (Width = Cardinal(Self.Width)) and (Height = Cardinal(Self.Height)) then
+    Exit;
+  if (Self.Width < 1) or (Self.Height < 1) or (Width < 1) or (Height < 1) then
+    Exit;
+  Data := AllocEC(Width * Height * SizeOf(Word));
+  try
+    LockTexture(True);
+    try
+      // Copy packed RGB565 pixels without interpolating their individual bytes.
+      for Y := 0 to Height - 1 do
+      begin
+        SourceRow := PWord(PByte(Pixels) + (QWord(Y) * Cardinal(Self.Height) div Height) * PitchBytes);
+        DestRow := PWord(PByte(Data) + Y * Width * SizeOf(Word));
+        for X := 0 to Width - 1 do
+          DestRow[X] := SourceRow[QWord(X) * Cardinal(Self.Width) div Width];
+      end;
+    finally
+      UnlockTexture;
+    end;
+  except
+    FreeEC(Data);
+    raise;
+  end;
+  ReplacePixels(Data, Width, Height, Width * SizeOf(Word), SizeOf(Word));
+end;
+
+procedure TGraphBufGR.ConvertRgbTo565;
+var
+  Data: Pointer;
+  NewPitch: Integer;
+  NewTexture: IGameImage;
+begin
+  if (Width <= 0) or (Height <= 0) then
+    Exit;
+  Data := NewPixelsFor(Width, Height, SizeOf(Word), NewTexture, NewPitch);
+  LockTexture(True);
+  Ex_OKGF_ConvertRGBto565(Pixels, Data, NewPitch, Width, Height);
+  ReplacePixels(Data, Width, Height, NewPitch, SizeOf(Word), NewTexture);
+end;
+
+procedure TGraphBufGR.DrawCircle8(Center: TPoint; Radius: Integer; OutlineColor, FillColor: Cardinal; Clip: TRect);
+var
+  InclusiveClip: TRect;
+begin
+  LockTexture(False);
+  InclusiveClip.Left := Clip.Left;
+  InclusiveClip.Top := Clip.Top;
+  InclusiveClip.Right := Clip.Right - 1;
+  InclusiveClip.Bottom := Clip.Bottom - 1;
+  Ex_OKGR_Circle_DrawFillClip_BYTE(Pixels, PitchBytes, Center.X, Center.Y, Radius, FillColor, InclusiveClip);
+  if OutlineColor <> FillColor then
+    Ex_OKGR_Circle_DrawClip_BYTE(Pixels, PitchBytes, Center.X, Center.Y, Radius, OutlineColor, InclusiveClip);
+end;
+
+procedure TGraphBufGR.ApplyOperations(const Operations: WideString);
+var
+  Count, i: Integer;
+  Part, Value: WideString;
+begin
+  Count := CountDelimitedPartsW(Operations, '&');
+  for i := 0 to Count - 1 do
+  begin
+    Part := ExtractDelimitedPartW(Operations, i, '&');
+    if CountDelimitedPartsW(Part, '=') <= 1 then
+    begin
+      if Part = '270' then
+        RotateLeft16;
+    end
+    else
+    begin
+      Value := ExtractDelimitedPartW(Part, 0, '=');
+      if Value = 'Stretch' then
+      begin
+        Value := ExtractDelimitedPartW(Part, 1, '=');
+        if CountDelimitedPartsW(Value, ',') > 1 then
+          Stretch16(StrToInt(ExtractDelimitedPartW(Value, 0, ',')), StrToInt(ExtractDelimitedPartW(Value, 1, ',')));
+      end;
+    end;
+  end;
+end;
+
+procedure TGraphBufGR.RescaleRgb(Width, Height: Integer);
+var
+  Data: Pointer;
+begin
+  if (Cardinal(Self.Width) < 1) or (Cardinal(Self.Height) < 1) or (Width < 1) or (Height < 1) then
+    Exit;
+  if (Self.Width = Width) and (Self.Height = Height) then
+    Exit;
+  LockTexture(True);
+  Data := AllocEC(Width * 3 * Height);
+  Ex_OKGF_Rescale(Data, Width, Height, Width * 3, Pixels, Self.Width, Self.Height, PitchBytes, 3, 5);
+  ReplacePixels(Data, Width, Height, Width * 3, 3);
+end;
+
+procedure TGraphBufGR.RescaleRgba(Width, Height, Filter: Integer);
+var
+  Data: Pointer;
+begin
+  if (Cardinal(Self.Width) < 1) or (Cardinal(Self.Height) < 1) or (Width < 1) or (Height < 1) then
+    Exit;
+  if (Self.Width = Width) and (Self.Height = Height) then
+    Exit;
+  LockTexture(True);
+  Data := AllocEC(Width * SizeOf(TColorRGBA) * Height);
+  Ex_OKGF_Rescale(Data, Width, Height, Width * SizeOf(TColorRGBA), Pixels, Self.Width, Self.Height, PitchBytes, 4, Filter);
+  ReplacePixels(Data, Width, Height, Width * 4, 4);
+end;
+
+procedure TGraphBufGR.RescaleBilinearRgba(Width, Height: Integer);
+var
+  X, Y, SourceX, YPosition, YStep, XStep, PixelX, FractionX: Integer;
+  BottomWeight, TopWeight, TopLeftWeight, TopRightWeight, BottomLeftWeight, BottomRightWeight: Integer;
+  TopRow, BottomRow: PColorRGBAArray;
+  Dest: PColorRGBA;
+  Data: Pointer;
+begin
+  if (Cardinal(Self.Width) < 1) or (Cardinal(Self.Height) < 1) or (Width < 1) or (Height < 1) then
+    Exit;
+  if (Self.Width = Width) and (Self.Height = Height) then
+    Exit;
+  LockTexture(True);
+  Data := AllocEC(Width * SizeOf(TColorRGBA) * Height);
+  YPosition := 0;
+  XStep := ((Self.Width - 1) shl 16) div Width;
+  YStep := ((Self.Height - 1) shl 16) div Height;
+  Dest := Data;
+  for Y := 0 to Height - 1 do
+  begin
+    SourceX := YPosition shr 16;
+    TopRow := AddPointerOffset(Pixels, PitchBytes * SourceX);
+    if Self.Height - 1 > SourceX then
+      Inc(SourceX);
+    BottomRow := AddPointerOffset(Pixels, PitchBytes * SourceX);
+    SourceX := 0;
+    BottomWeight := (YPosition and $FFFF) + 1;
+    TopWeight := ((not YPosition) and $FFFF) + 1;
+    for X := 0 to Width - 1 do
+    begin
+      PixelX := SourceX shr 16;
+      FractionX := SourceX and $FFFF;
+      TopRightWeight := (TopWeight * FractionX) shr 16;
+      TopLeftWeight := TopWeight - TopRightWeight;
+      BottomRightWeight := (BottomWeight * FractionX) shr 16;
+      BottomLeftWeight := BottomWeight - BottomRightWeight;
+      Dest.R :=
+          (TopRow^[PixelX].R * TopLeftWeight
+                  + TopRow^[PixelX + 1].R * TopRightWeight
+                  + BottomRow^[PixelX].R * BottomLeftWeight
+                  + BottomRow^[PixelX + 1].R * BottomRightWeight)
+              shr 16;
+      Dest.G :=
+          (TopRow^[PixelX].G * TopLeftWeight
+                  + TopRow^[PixelX + 1].G * TopRightWeight
+                  + BottomRow^[PixelX].G * BottomLeftWeight
+                  + BottomRow^[PixelX + 1].G * BottomRightWeight)
+              shr 16;
+      Dest.B :=
+          (TopRow^[PixelX].B * TopLeftWeight
+                  + TopRow^[PixelX + 1].B * TopRightWeight
+                  + BottomRow^[PixelX].B * BottomLeftWeight
+                  + BottomRow^[PixelX + 1].B * BottomRightWeight)
+              shr 16;
+      Dest.A :=
+          (TopRow^[PixelX].A * TopLeftWeight
+                  + TopRow^[PixelX + 1].A * TopRightWeight
+                  + BottomRow^[PixelX].A * BottomLeftWeight
+                  + BottomRow^[PixelX + 1].A * BottomRightWeight)
+              shr 16;
+      Inc(SourceX, XStep);
+      Inc(Dest);
+    end;
+    Inc(YPosition, YStep);
+  end;
+  ReplacePixels(Data, Width, Height, Width * 4, 4);
+end;
+
+procedure TGraphBufGR.FillPolygon32(Points: array of TPoint; Color: Cardinal);
+var
+  i, Count, Y, NextY, LeftX, NextLeftX, RightX, NextRightX: Integer;
+  Top, Bottom, LeftStart, RightStart, LeftEnd, RightEnd: Integer;
+  Clip: TRect;
+begin
+  Count := Length(Points);
+  if Count < 3 then
+    Exit;
+  Clip := Classes.Rect(0, 0, Width, Height);
+  Top := 0;
+  Bottom := 0;
+  for i := 1 to Count - 1 do
+  begin
+    if Points[i].Y < Points[Top].Y then
+      Top := i;
+    if Points[i].Y > Points[Bottom].Y then
+      Bottom := i;
+  end;
+  if Points[Top].Y = Points[Bottom].Y then
+    Exit;
+  LeftStart := Top;
+  RightStart := Top;
+  LeftEnd := Top;
+  RightEnd := Top;
+  LeftX := Points[Top].X;
+  RightX := LeftX;
+  Y := Points[Top].Y;
+  repeat
+    if Points[LeftEnd].Y = Y then
+    begin
+      while Points[LeftEnd].Y = Y do
+      begin
+        LeftStart := LeftEnd;
+        Dec(LeftEnd);
+        if LeftEnd < 0 then
+          LeftEnd := Count - 1;
+      end;
+      if Points[Top].Y = Y then
+        LeftX := Points[LeftStart].X;
+    end;
+    if Points[RightEnd].Y = Y then
+    begin
+      while Points[RightEnd].Y = Y do
+      begin
+        RightStart := RightEnd;
+        Inc(RightEnd);
+        if RightEnd >= Count then
+          RightEnd := 0;
+      end;
+      if Points[Top].Y = Y then
+        RightX := Points[RightStart].X;
+    end;
+    if Points[RightEnd].Y < Points[LeftEnd].Y then
+    begin
+      NextY := Points[RightEnd].Y;
+      NextRightX := Points[RightEnd].X;
+      NextLeftX :=
+          (Points[RightEnd].Y - Points[LeftStart].Y)
+                  * (Points[LeftEnd].X - Points[LeftStart].X)
+                  div (Points[LeftEnd].Y - Points[LeftStart].Y)
+              + Points[LeftStart].X;
+    end
+    else
+    begin
+      NextY := Points[LeftEnd].Y;
+      NextLeftX := Points[LeftEnd].X;
+      NextRightX :=
+          (Points[RightEnd].X - Points[RightStart].X)
+                  * (Points[LeftEnd].Y - Points[RightStart].Y)
+                  div (Points[RightEnd].Y - Points[RightStart].Y)
+              + Points[RightStart].X;
+    end;
+    if (LeftX < RightX) = (NextLeftX < NextRightX) then
+      Ex_OKGR_FillTrapezium_DWORD(Pixels, PitchBytes, RightX, LeftX, Y, NextRightX, NextLeftX, NextY, Color, Clip)
+    else
+      Ex_OKGR_FillTrapezium_DWORD(Pixels, PitchBytes, LeftX, RightX, Y, NextLeftX, NextRightX, NextY, Color, Clip);
+    LeftX := NextLeftX;
+    RightX := NextRightX;
+    Y := NextY;
+  until Points[Bottom].Y = Y;
+end;
+
+function TGraphBufGR.GetPixelCentroid: TPoint;
+var
+  X, Y, Count: Integer;
+  SumX, SumY: Int64;
+  Pixel: PByte;
+begin
+  Assert(BytesPerPixel in [2, 4]);
+  SumX := 0;
+  SumY := 0;
+  Count := 0;
+  LockTexture(True);
+  for Y := 0 to Height - 1 do
+  begin
+    Pixel := AddPointerOffset(Pixels, PitchBytes * Y);
+    for X := 0 to Width - 1 do
+    begin
+      if (PWord(Pixel)^ <> 0) or ((BytesPerPixel = 4) and (PWord(Pixel + 2)^ <> 0)) then
+      begin
+        Inc(SumX, X);
+        Inc(SumY, Y);
+        Inc(Count);
+      end;
+      Inc(Pixel, BytesPerPixel);
+    end;
+  end;
+  if Count = 0 then
+    Exit(Classes.Point(0, 0));
+  Result := Classes.Point(SumX div Count, SumY div Count);
+end;
+
+procedure TGraphBufGR.CopyRect32(Dest: TPoint; Source: TGraphBufGR; Rect: TRect);
+var
+  Src, Dst: PByte;
+  Columns, Rows, Column, Row, SrcSkip, DstSkip: Integer;
+begin
+  Src := PByte(PAnsiChar(Source.GetPixels) + Rect.Top * Source.PitchBytes + Rect.Left * SizeOf(TColorRGBA));
+  Columns := Rect.Right - Rect.Left;
+  Rows := Rect.Bottom - Rect.Top;
+  if (Columns = 0) or (Rows = 0) then
+    Exit;
+  SrcSkip := Source.PitchBytes - Columns * SizeOf(TColorRGBA);
+  Dst := PByte(PAnsiChar(GetPixels) + Dest.Y * PitchBytes + Dest.X * SizeOf(TColorRGBA));
+  DstSkip := PitchBytes - Columns * SizeOf(TColorRGBA);
+  // Copy forward one pixel at a time, including when source and destination overlap.
+  // A whole-row Move would change the original loop's overlapping-copy behavior.
+  for Row := 1 to Rows do
+  begin
+    for Column := 1 to Columns do
+    begin
+      Move(Src^, Dst^, SizeOf(TColorRGBA));
+      Inc(Src, SizeOf(TColorRGBA));
+      Inc(Dst, SizeOf(TColorRGBA));
+    end;
+    Inc(Src, SrcSkip);
+    Inc(Dst, DstSkip);
+  end;
+end;
+
+procedure TGraphBufGR.BlendRect32(Dest: TPoint; Source: TGraphBufGR; Rect: TRect);
+var
+  Src, Dst: PByte;
+  Columns, Rows, Column, Row, Channel: Integer;
+  Table: PByte;
+  SrcSkip, DstSkip, Alpha: Integer;
+begin
+  Src := PByte(PAnsiChar(Source.GetPixels) + Rect.Top * Source.PitchBytes + Rect.Left * SizeOf(TColorRGBA));
+  Columns := Rect.Right - Rect.Left;
+  Rows := Rect.Bottom - Rect.Top;
+  SrcSkip := Source.PitchBytes - Columns * SizeOf(TColorRGBA);
+  Dst := PByte(PAnsiChar(GetPixels) + Dest.Y * PitchBytes + Dest.X * SizeOf(TColorRGBA));
+  DstSkip := PitchBytes - Columns * SizeOf(TColorRGBA);
+  Table := Ex_OKGF_MulTable256x256;
+  for Row := 1 to Rows do
+  begin
+    for Column := 1 to Columns do
+    begin
+      for Channel := 0 to 2 do
+      begin
+        Alpha := PColorRGBA(Src).A;
+        Dst[Channel] := Byte(Table[(Integer(Src[Channel]) shl 8) + Alpha] + Table[(Integer(Dst[Channel]) shl 8) + 255 - Alpha]);
+      end;
+      // Preserve the original saturated sum of both alpha bytes.
+      Alpha := Integer(PColorRGBA(Src).A) + PColorRGBA(Dst).A;
+      PColorRGBA(Dst).A := Min(Alpha, 255);
+      Inc(Src, SizeOf(TColorRGBA));
+      Inc(Dst, SizeOf(TColorRGBA));
+    end;
+    Inc(Src, SrcSkip);
+    Inc(Dst, DstSkip);
+  end;
+end;
+
+procedure TGraphBufGR.MakeShadow;
+var
+  Data: PByte;
+  Column, Row: Integer;
+begin
+  Data := GetPixels;
+  for Row := 1 to Height do
+  begin
+    for Column := 1 to Width do
+    begin
+      // Keep only one quarter of the original alpha; RGB becomes black.
+      WriteIntegerEC(Data, Integer((ReadDWordEC(Data) shr 2) and $FF000000));
+      Inc(Data, SizeOf(TColorRGBA));
+    end;
+    Inc(Data, PitchBytes - Width * SizeOf(TColorRGBA));
+  end;
+end;
+
+procedure TGraphBufGR.SaveToBuffer(Buffer: TBufEC);
+var
+  Size: Integer;
+begin
+  Buffer.Clear;
+  Buffer.AddDWord(Width);
+  Buffer.AddDWord(Height);
+  Buffer.AddDWord(PitchBytes);
+  Size := PitchBytes * Height;
+  Buffer.SetSize(Buffer.DataSize + Size);
+  System.Move(GetPixels^, AddPointerOffset(Buffer.Data, Buffer.Position)^, Size);
+end;
+
+procedure TGraphBufGR.LoadFromBuffer(Buffer: TBufEC);
+var
+  Size: Integer;
+begin
+  Clear;
+  Buffer.ExpandZlibPayloadInPlace;
+  Width := Buffer.GetUInt32;
+  Height := Buffer.GetUInt32;
+  PitchBytes := Buffer.GetUInt32;
+  Size := PitchBytes * Height;
+  if Buffer.DataSize - Buffer.Position < Size then
+    RaiseWideMessage('load bin');
+  Pixels := AllocEC(Size);
+  System.Move(AddPointerOffset(Buffer.Data, Buffer.Position)^, GetPixels^, Size);
+  BytesPerPixel := Cardinal(PitchBytes) div Cardinal(Width);
+  BitsPerPixel := BytesPerPixel * 8;
+end;
+
+procedure TGraphBufGR.SavePng(FileName: WideString);
+begin
+  LockTexture(True);
+  WritePngFile(FileName, Pixels, PitchBytes, Width, Height, 1, 1);
+end;
+
+procedure TGraphBufGR.SaveBmp(FileName: WideString);
+begin
+  LockTexture(True);
+  WriteBmpFile(FileName, Pixels, PitchBytes, 32, $FF0000, $FF00, $FF, 0, Width, Height);
+end;
+
+procedure TGraphBufGR.SaveJpeg(FileName: WideString; Quality: Integer);
+var
+  Image: TFPMemoryImage;
+  Writer: TFPWriterJPEG;
+  Output: TFileStream;
+  Encoded: TMemoryStream;
+  Pixel: PColorBGRA;
+  Color: TFPColor;
+  X, Y: Integer;
+begin
+  // Keep the original BMP fallback when JPEG encoding fails.
+  SaveBmp(FileName);
+  try
+    Image := TFPMemoryImage.Create(Width, Height);
+    try
+      LockTexture(True);
+      for Y := 0 to Height - 1 do
+      begin
+        Pixel := PColorBGRA(PAnsiChar(Pixels) + Y * PitchBytes);
+        for X := 0 to Width - 1 do
+        begin
+          Color.Red := Pixel.R * 257;
+          Color.Green := Pixel.G * 257;
+          Color.Blue := Pixel.B * 257;
+          Color.Alpha := $FFFF;
+          Image.Colors[X, Y] := Color;
+          Inc(Pixel);
+        end;
+      end;
+      Writer := TFPWriterJPEG.Create;
+      try
+        Writer.CompressionQuality := Quality;
+        Encoded := TMemoryStream.Create;
+        try
+          // Finish encoding before opening the file so an encoder failure keeps the BMP.
+          Image.SaveToStream(Encoded, Writer);
+          Encoded.Position := 0;
+          Output := TFileStream.Create(UTF8Encode(NativeGamePath(FileName)), fmCreate);
+          try
+            Output.CopyFrom(Encoded, 0);
+          finally
+            Output.Free;
+          end;
+        finally
+          Encoded.Free;
+        end;
+      finally
+        Writer.Free;
+      end;
+    finally
+      Image.Free;
+    end;
+  except
+    LogCurrentGameException('graphics', 'encoding JPEG screenshot ' + FileName, gllWarning);
+  end;
+end;
+
+procedure TGraphBufGR.DrawNinePatch(X, Y, Width, Height: Integer; Source: TGraphBufGR; SourceRect, Borders: TRect);
+var
+  TileRect: TRect;
+
+  procedure TilePatch(X, Y, Width, Height: Integer; Rect: TRect);
+  var
+    TileX, TileY, TileWidth, TileHeight: Integer;
+  begin
+    TileWidth := Rect.Right - Rect.Left;
+    if TileWidth <= 0 then
+      Exit;
+    TileHeight := Rect.Bottom - Rect.Top;
+    if TileHeight <= 0 then
+      Exit;
+    TileY := 0;
+    while TileY < Height do
+    begin
+      if TileY + TileHeight > Height then
+        Rect.Bottom := Height - TileY + Rect.Top;
+      TileX := 0;
+      while TileX < Width do
+      begin
+        if TileX + TileWidth > Width then
+          CopyRect32(Classes.Point(X + TileX, Y + TileY), Source, Classes.Rect(Rect.Left, Rect.Top, Width - TileX + Rect.Left, Rect.Bottom))
+        else
+          CopyRect32(Classes.Point(X + TileX, Y + TileY), Source, Rect);
+        Inc(TileX, TileWidth);
+      end;
+      Inc(TileY, TileHeight);
+    end;
+  end;
+
+begin
+  if Width <= 0 then
+    Width := Self.Width - X;
+  if Height <= 0 then
+    Height := Self.Height - Y;
+  if SourceRect.Right <= SourceRect.Left then
+    SourceRect.Right := Source.Width;
+  if SourceRect.Bottom <= SourceRect.Top then
+    SourceRect.Bottom := Source.Height;
+  TileRect := Classes.Rect(SourceRect.Left, SourceRect.Top, SourceRect.Left + Borders.Left, SourceRect.Top + Borders.Top);
+  CopyRect32(Classes.Point(X, Y), Source, TileRect);
+  TileRect := Classes.Rect(SourceRect.Right - Borders.Right, SourceRect.Top, SourceRect.Right, SourceRect.Top + Borders.Top);
+  CopyRect32(Classes.Point(X + Width - Borders.Right, Y), Source, TileRect);
+  TileRect := Classes.Rect(SourceRect.Left, SourceRect.Bottom - Borders.Bottom, SourceRect.Left + Borders.Left, SourceRect.Bottom);
+  CopyRect32(Classes.Point(X, Y + Height - Borders.Bottom), Source, TileRect);
+  TileRect := Classes.Rect(SourceRect.Right - Borders.Right, SourceRect.Bottom - Borders.Bottom, SourceRect.Right, SourceRect.Bottom);
+  CopyRect32(Classes.Point(X + Width - Borders.Right, Y + Height - Borders.Bottom), Source, TileRect);
+  TileRect := Classes.Rect(SourceRect.Left + Borders.Left, SourceRect.Top, SourceRect.Right - Borders.Right, SourceRect.Top + Borders.Top);
+  TilePatch(X + Borders.Left, Y, Width - Borders.Left - Borders.Right, Borders.Top, TileRect);
+  TileRect :=
+      Classes.Rect(SourceRect.Left + Borders.Left, SourceRect.Bottom - Borders.Bottom, SourceRect.Right - Borders.Right, SourceRect.Bottom);
+  TilePatch(X + Borders.Left, Y + Height - Borders.Bottom, Width - Borders.Left - Borders.Right, Borders.Bottom, TileRect);
+  TileRect :=
+      Classes.Rect(SourceRect.Left, SourceRect.Top + Borders.Top, SourceRect.Left + Borders.Left, SourceRect.Bottom - Borders.Bottom);
+  TilePatch(X, Y + Borders.Top, Borders.Left, Height - Borders.Top - Borders.Bottom, TileRect);
+  TileRect :=
+      Classes.Rect(SourceRect.Right - Borders.Right, SourceRect.Top + Borders.Top, SourceRect.Right, SourceRect.Bottom - Borders.Bottom);
+  TilePatch(X + Width - Borders.Right, Y + Borders.Top, Borders.Right, Height - Borders.Top - Borders.Bottom, TileRect);
+  TileRect :=
+      Classes.Rect(
+          SourceRect.Left + Borders.Left,
+          SourceRect.Top + Borders.Top,
+          SourceRect.Right - Borders.Right,
+          SourceRect.Bottom - Borders.Bottom
+      );
+  TilePatch(X + Borders.Left, Y + Borders.Top, Width - Borders.Left - Borders.Right, Height - Borders.Top - Borders.Bottom, TileRect);
+end;
+
+procedure TGraphBufGR.RescaleWithAspect(Width, Height: Cardinal; CropToAspect: Boolean; HorizontalAlign, VerticalAlign, Filter: Integer);
+var
+  Left, Top, CropWidth, CropHeight: Cardinal;
+  Source, Dest: Pointer;
+  SourcePitch, DestPitch: Integer;
+  NewTexture: IGameImage;
+
+begin
+  if (Width = Cardinal(Self.Width)) and (Height = Cardinal(Self.Height)) then
+    Exit;
+  Left := 0;
+  Top := 0;
+  if CropToAspect then
+  begin
+    CropWidth := Self.Width;
+    CropHeight := Round((Height / Width) * Cardinal(Self.Width));
+    if CropHeight > Cardinal(Self.Height) then
+    begin
+      CropWidth := Round((Width / Height) * Cardinal(Self.Height));
+      CropHeight := Self.Height;
+    end;
+    if HorizontalAlign = 1 then
+      Left := (Cardinal(Self.Width) - CropWidth) shr 1
+    else if HorizontalAlign = 2 then
+      Left := Cardinal(Self.Width) - CropWidth
+    else
+      Left := 0;
+    if VerticalAlign = 1 then
+      Top := (Cardinal(Self.Height) - CropHeight) shr 1
+    else if VerticalAlign = 2 then
+      Top := Cardinal(Self.Height) - CropHeight
+    else
+      Top := 0;
+    if ((Width = Cardinal(Self.Width)) and (Height < Cardinal(Self.Height)))
+        or ((Height = Cardinal(Self.Height)) and (Width < Cardinal(Self.Width))) then
+    begin
+      Crop(Classes.Rect(Left, Top, Left + CropWidth, Top + CropHeight));
+      Exit;
+    end;
+  end
+  else
+  begin
+    CropWidth := Self.Width;
+    CropHeight := Self.Height;
+  end;
+  Dest := NewPixelsFor(Width, Height, BytesPerPixel, NewTexture, DestPitch);
+  LockTexture(True);
+  Source := Pixels;
+  SourcePitch := PitchBytes;
+  Ex_OKGF_Rescale(
+      Dest,
+      Width,
+      Height,
+      DestPitch,
+      AddPointerOffset(Source, Top * SourcePitch + Left * BytesPerPixel),
+      CropWidth,
+      CropHeight,
+      SourcePitch,
+      BytesPerPixel,
+      Filter
+  );
+  ReplacePixels(Dest, Width, Height, DestPitch, BytesPerPixel, NewTexture);
+end;
+
+procedure TGraphBufGR.RescaleRgbaLinear(Width, Height: Cardinal; CropToAspect: Boolean; HorizontalAlign, VerticalAlign: Integer);
+type
+  TLinearSample = record
+    First, Last: Integer;
+    Weight: Cardinal;
+  end;
+var
+  Left, Top, CropWidth, CropHeight: Cardinal;
+  X, Y, Channel, DestPitch: Integer;
+  Columns: array of TLinearSample;
+  Row: TLinearSample;
+  TopRow, BottomRow, DestPixel: PByte;
+  TopValue, BottomValue: Cardinal;
+  Dest: Pointer;
+  NewTexture: IGameImage;
+
+  function SampleAt(Index, SourceSize, DestSize: Integer): TLinearSample;
+  var
+    Position: Double;
+  begin
+    // StretchRect with linear filtering samples pixel centers and clamps edges.
+    // The older RescaleBilinearRgba uses a different (size - 1) / size mapping.
+    Position := EnsureRange((Index + 0.5) * SourceSize / DestSize - 0.5, 0.0, SourceSize - 1.0);
+    Result.First := Trunc(Position);
+    Result.Last := Min(Result.First + 1, SourceSize - 1);
+    Result.Weight := Trunc((Position - Result.First) * 65536);
+  end;
+
+begin
+  if (Width = Cardinal(Self.Width)) and (Height = Cardinal(Self.Height)) then
+    Exit;
+  if (Width = 0)
+      or (Height = 0)
+      or (Self.Width <= 0)
+      or (Self.Height <= 0)
+      or (BitsPerPixel <> 32)
+      or (QWord(Width) * Height > High(Integer) div 4) then
+    raise Exception.Create('Invalid RGBA rescale dimensions or pixel format');
+  Left := 0;
+  Top := 0;
+  CropWidth := Self.Width;
+  CropHeight := Self.Height;
+  if CropToAspect then
+  begin
+    CropHeight := Max(1, Round((Height / Width) * Cardinal(Self.Width)));
+    if CropHeight > Cardinal(Self.Height) then
+    begin
+      CropWidth := Max(1, Round((Width / Height) * Cardinal(Self.Height)));
+      CropHeight := Self.Height;
+    end;
+    if HorizontalAlign = 1 then
+      Left := (Cardinal(Self.Width) - CropWidth) shr 1
+    else if HorizontalAlign = 2 then
+      Left := Cardinal(Self.Width) - CropWidth;
+    if VerticalAlign = 1 then
+      Top := (Cardinal(Self.Height) - CropHeight) shr 1
+    else if VerticalAlign = 2 then
+      Top := Cardinal(Self.Height) - CropHeight;
+  end;
+  SetLength(Columns, Width);
+  for X := 0 to Integer(Width) - 1 do
+    Columns[X] := SampleAt(X, CropWidth, Width);
+  Dest := nil;
+  NewTexture := nil;
+  LockTexture(True);
+  try
+    try
+      // Cache loaders run off the render thread. Work only on CPU pixels; the
+      // platform texture storage uploads them when the main thread draws.
+      Dest := NewPixelsFor(Width, Height, 4, NewTexture, DestPitch);
+      for Y := 0 to Integer(Height) - 1 do
+      begin
+        Row := SampleAt(Y, CropHeight, Height);
+        TopRow := PByte(Pixels) + (SizeInt(Top) + Row.First) * PitchBytes + Left * 4;
+        BottomRow := PByte(Pixels) + (SizeInt(Top) + Row.Last) * PitchBytes + Left * 4;
+        DestPixel := PByte(Dest) + SizeInt(Y) * DestPitch;
+        for X := 0 to Integer(Width) - 1 do
+        begin
+          for Channel := 0 to 3 do
+          begin
+            TopValue :=
+                TopRow[Columns[X].First * 4 + Channel] * (65536 - Columns[X].Weight)
+                    + TopRow[Columns[X].Last * 4 + Channel] * Columns[X].Weight;
+            BottomValue :=
+                BottomRow[Columns[X].First * 4 + Channel] * (65536 - Columns[X].Weight)
+                    + BottomRow[Columns[X].Last * 4 + Channel] * Columns[X].Weight;
+            // Keep both interpolation axes until the final rounding, including alpha.
+            // The 64-bit products are also required on 32-bit hosts.
+            DestPixel[Channel] := (QWord(TopValue) * (65536 - Row.Weight) + QWord(BottomValue) * Row.Weight + $80000000) shr 32;
+          end;
+          Inc(DestPixel, 4);
+        end;
+      end;
+    except
+      if NewTexture = nil then
+        FreeEC(Dest);
+      raise;
+    end;
+  finally
+    UnlockTexture;
+  end;
+  ReplacePixels(Dest, Width, Height, DestPitch, 4, NewTexture);
+end;
+
+procedure TGraphBufGR.Crop(Rect: TRect);
+var
+  Y, NewWidth, NewHeight: Integer;
+  Source, Dest: Pointer;
+  NewPitch: Integer;
+  NewTexture: IGameImage;
+
+begin
+  NewWidth := Rect.Right - Rect.Left;
+  NewHeight := Rect.Bottom - Rect.Top;
+  if (NewWidth <= 0)
+      or (NewHeight <= 0)
+      or (Rect.Left < 0)
+      or (Rect.Left >= Width)
+      or (Rect.Right > Width)
+      or (Rect.Top < 0)
+      or (Rect.Top >= Height)
+      or (Rect.Bottom > Height) then
+    Exit;
+  Dest := NewPixelsFor(NewWidth, NewHeight, BytesPerPixel, NewTexture, NewPitch);
+  LockTexture(True);
+  Source := AddPointerOffset(Pixels, Rect.Top * PitchBytes + Rect.Left * BytesPerPixel);
+  for Y := 0 to NewHeight - 1 do
+    System.Move(AddPointerOffset(Source, Y * PitchBytes)^, AddPointerOffset(Dest, Y * NewPitch)^, NewWidth * BytesPerPixel);
+  ReplacePixels(Dest, NewWidth, NewHeight, NewPitch, BytesPerPixel, NewTexture);
+end;
+
+procedure TGraphBufGR.AdjustBrightness(Percent: Integer);
+var
+  X, Y, C, B, G, R: Integer;
+  Pixel: PByte;
+  Table: array[0..255] of SmallInt;
+begin
+  for C := Low(Table) to High(Table) do
+  begin
+    Table[C] := (Percent + 100) * C div 100;
+    Table[C] := Max(0, Min(255, Table[C]));
+  end;
+  if BitsPerPixel = 16 then
+  begin
+    for Y := 0 to Height - 1 do
+    begin
+      Pixel := Pointer(PAnsiChar(GetPixels) + PitchBytes * Y);
+      for X := 0 to Width - 1 do
+      begin
+        C := PWord(Pixel)^;
+        B := (C and 31) shl 3;
+        G := (C shr 3) and $FC;
+        R := (C shr 8) and $F8;
+        B := Table[B];
+        G := Table[G];
+        R := Table[R];
+        C := (B shr 3) or ((G shr 2) shl 5) or ((R shr 3) shl 11);
+        PWord(Pixel)^ := C;
+        Inc(Pixel, SizeOf(Word));
+      end;
+    end;
+  end
+  else if BitsPerPixel = 32 then
+  begin
+    for Y := 0 to Height - 1 do
+    begin
+      Pixel := Pointer(PAnsiChar(GetPixels) + PitchBytes * Y);
+      for X := 0 to Width - 1 do
+      begin
+        PColorBGRA(Pixel).B := Table[PColorBGRA(Pixel).B];
+        PByte(@PColorBGRA(Pixel).G)^ := Table[PByte(@PColorBGRA(Pixel).G)^];
+        PByte(@PColorBGRA(Pixel).R)^ := Table[PByte(@PColorBGRA(Pixel).R)^];
+        Inc(Pixel, SizeOf(TColorRGBA));
+      end;
+    end;
+  end;
+end;
+
+procedure TGraphBufGR.ConvertToGrayscale;
+var
+  X, Y: Integer;
+  Pixel: PByte;
+  C, R, G, B, RWeight, GWeight, BWeight: Cardinal;
+begin
+  if BitsPerPixel = 16 then
+  begin
+    RWeight := 19595;
+    GWeight := 38469;
+    BWeight := 7471;
+    for Y := 0 to Height - 1 do
+    begin
+      Pixel := Pointer(PAnsiChar(GetPixels) + PitchBytes * Y);
+      for X := 0 to Width - 1 do
+      begin
+        C := PWord(Pixel)^;
+        R := (C shr 11) and 31;
+        G := ((C shr 5) and 63) shr 1;
+        B := C and 31;
+        R := (R * RWeight + G * GWeight + B * BWeight) shr 16;
+        G := R * 2;
+        B := R;
+        C := (R shl 11) or (G shl 5) or B;
+        PWord(Pixel)^ := C;
+        Inc(Pixel, SizeOf(Word));
+      end;
+    end;
+  end
+  else if BitsPerPixel = 32 then
+  begin
+    for Y := 0 to Height - 1 do
+    begin
+      Pixel := Pointer(PAnsiChar(GetPixels) + PitchBytes * Y);
+      for X := 0 to Width - 1 do
+      begin
+        B := PColorBGRA(Pixel).B;
+        G := PByte(@PColorBGRA(Pixel).G)^;
+        R := PByte(@PColorBGRA(Pixel).R)^;
+        C := Trunc(R * 0.299 + G * 0.587 + B * 0.114);
+        PColorBGRA(Pixel).B := C;
+        PByte(@PColorBGRA(Pixel).G)^ := C;
+        PByte(@PColorBGRA(Pixel).R)^ := C;
+        Inc(Pixel, SizeOf(TColorRGBA));
+      end;
+    end;
+  end;
+end;
+
+function TGraphBufGR.GetTexture: IGameImage;
+var
+  Locked: TGamePixels;
+
+  procedure CopyRgbToOpaqueRgba(Dest: Pointer; DestPitch: Integer; Source: Pointer; SourcePitch, Width, Height: Integer);
+  var
+    X, Y: Integer;
+  begin
+    Y := 0;
+    while Y < Height do
+    begin
+      X := 0;
+      while X < Width do
+      begin
+        System.Move(AddPointerOffset(Source, X * SizeOf(TColorRGB))^, AddPointerOffset(Dest, X * SizeOf(TColorRGBA))^, SizeOf(TColorRGB));
+        PColorRGBA(AddPointerOffset(Dest, X * SizeOf(TColorRGBA))).A := 255;
+        Inc(X);
+      end;
+      Dest := AddPointerOffset(Dest, DestPitch);
+      Source := AddPointerOffset(Source, SourcePitch);
+      Inc(Y);
+    end;
+  end;
+
+begin
+  if Texture = nil then
+    case BitsPerPixel of
+      16: Texture := CreateTextureFromPixels(Width, Height, pfRGB565, Pixels, PitchBytes);
+      32: Texture := CreateTextureFromPixels(Width, Height, pfARGB8888, Pixels, PitchBytes);
+      24:
+      begin
+        Texture := GR_CreateTexture(Width, Height, pfARGB8888);
+        Texture.Lock(Locked);
+        try
+          CopyRgbToOpaqueRgba(Locked.Bits, Locked.Pitch, Pixels, PitchBytes, Width, Height);
+        finally
+          Texture.Unlock;
+        end;
+      end;
+    end;
+  UnlockTexture;
+  Result := Texture;
+end;
+
+procedure SaveGameScreenshot(const Snapshot: IGameImage);
+const
+  Extensions: array[0..2] of WideString = ('.bmp', '.png', '.jpg');
+var
+  Directory, FileName: WideString;
+  Index: Integer;
+  Buffer: TGraphBufGR;
+begin
+  if (Snapshot = nil) or not (ScreenshotFormat in [0..2]) then
+    Exit;
+  Directory := GetGameUserDirectory + 'Screenshots' + '\';
+  CreateDir(NativeGamePath(Directory));
+  for Index := 0 to 999 do
+  begin
+    FileName := Directory + WideString(Format('Shot%.3d', [Index])) + Extensions[ScreenshotFormat];
+    if FileExists(NativeGamePath(FileName)) then
+      Continue;
+    Buffer := TGraphBufGR.Create(False);
+    try
+      Buffer.LoadFromSnapshot(Snapshot);
+      case ScreenshotFormat of
+        0: Buffer.SaveBmp(FileName);
+        1: Buffer.SavePng(FileName);
+        2: Buffer.SaveJpeg(FileName, ScreenshotJpegQuality);
+      end;
+    finally
+      Buffer.Free;
+    end;
+    Exit;
+  end;
+end;
+
+procedure TGraphBufGR.LoadFromSnapshot(const Snapshot: IGameImage);
+var
+  Data: TGamePixels;
+  Y: Integer;
+begin
+  if UseTexture then
+  begin
+    Clear;
+    Width := Snapshot.Width;
+    Height := Snapshot.Height;
+    BitsPerPixel := 32;
+    BytesPerPixel := SizeOf(TColorRGBA);
+    Texture := Snapshot;
+    UsesTextureStorage := True;
+    PitchBytes := Snapshot.Pitch;
+  end
+  else
+  begin
+    AllocateRgbaTight(Snapshot.Width, Snapshot.Height);
+    Snapshot.Lock(Data, True);
+    try
+      if Data.Pitch = PitchBytes then
+        Move(Data.Bits^, Pixels^, SizeUInt(PitchBytes) * Height)
+      else
+        for Y := 0 to Height - 1 do
+          Move(AddPointerOffset(Data.Bits, Y * Data.Pitch)^, AddPointerOffset(Pixels, Y * PitchBytes)^, PitchBytes);
+    finally
+      Snapshot.Unlock;
+    end;
+  end;
+end;
+
+procedure TGraphBufGR.LoadFromScreen(NativeResolution: Boolean);
+begin
+  try
+    LoadFromSnapshot(GameRenderer.CaptureScreen(NativeResolution));
+    if (Width <> GameRenderer.Width) or (Height <> GameRenderer.Height) then
+      ScreenSnapshotSize := Classes.Point(GameRenderer.Width, GameRenderer.Height);
+  except
+    LogCurrentGameException('graphics', 'capturing the screen', gllWarning);
+    Clear;
+    AllocateRgbaTight(GameScreenWidth, GameScreenHeight);
+    ClearPixels;
+  end;
+end;
+
+procedure TGraphBufGR.LockTexture(ReadOnly: Boolean);
+var
+  Locked: TGamePixels;
+begin
+  if TextureLockedReadOnly and not ReadOnly then
+    UnlockTexture;
+  if not TextureLocked then
+  begin
+    if not UsesTextureStorage or (Texture = nil) then
+    begin
+      TextureLocked := False;
+      Exit;
+    end;
+    Texture.Lock(Locked, ReadOnly);
+    Pixels := Locked.Bits;
+    PitchBytes := Locked.Pitch;
+    TextureLockedReadOnly := ReadOnly;
+    TextureLocked := True;
+  end;
+end;
+
+procedure TGraphBufGR.UnlockTexture;
+begin
+  if TextureLocked then
+  begin
+    TextureLocked := False;
+    TextureLockedReadOnly := False;
+    if UsesTextureStorage and (Texture <> nil) then
+    begin
+      Pixels := nil;
+      Texture.Unlock;
+    end;
+  end;
+end;
+
+procedure TGraphBufGR.ConvertBgraToRgb24;
+var
+  NewPixels, Dest, Source: Pointer;
+  NewPitch: Integer;
+  X, Y: Cardinal;
+begin
+  if Cardinal(Width) < 1 then
+    Exit;
+  if Cardinal(Height) < 1 then
+    Exit;
+  LockTexture(True);
+  NewPitch := Width * SizeOf(TColorRGB);
+  NewPixels := AllocEC(NewPitch * Height);
+  Dest := NewPixels;
+  Source := Pixels;
+  Y := 0;
+  while Y < Cardinal(Height) do
+  begin
+    X := 0;
+    while X < Cardinal(Width) do
+    begin
+      PColorRGB(AddPointerOffset(Dest, X * SizeOf(TColorRGB))).R := PColorBGRA(AddPointerOffset(Source, X * SizeOf(TColorBGRA))).R;
+      PColorRGB(AddPointerOffset(Dest, X * SizeOf(TColorRGB))).G := PColorBGRA(AddPointerOffset(Source, X * SizeOf(TColorBGRA))).G;
+      PColorRGB(AddPointerOffset(Dest, X * SizeOf(TColorRGB))).B := PColorBGRA(AddPointerOffset(Source, X * SizeOf(TColorBGRA))).B;
+      Inc(X);
+    end;
+    Dest := AddPointerOffset(Dest, NewPitch);
+    Source := AddPointerOffset(Source, PitchBytes);
+    Inc(Y);
+  end;
+  ReplacePixels(NewPixels, Width, Height, NewPitch, 3);
+end;
+
+procedure TGraphBufGR.DrawAntialiasedCircle16(Center: TPoint; Radius: Integer; Color: Cardinal; Clip: TRect);
+var
+  X, Y, SignX, SignY, Quadrant: Integer;
+  PreviousCoverage, Coverage: Single;
+  PreviousX: Integer;
+
+  procedure PlotCirclePixel16(X, Y, Alpha: Integer);
+  begin
+    if (X >= Clip.Left) and (X < Clip.Right) and (Y >= Clip.Top) and (Y < Clip.Bottom) then
+      BlendPixel16(X, Y, Color, Alpha);
+  end;
+
+begin
+  X := Radius;
+  PreviousX := Radius;
+  Y := 0;
+  PreviousCoverage := 0;
+  Quadrant := 0;
+  while Quadrant < 4 do
+  begin
+    SignX := 2 * (Quadrant mod 2) - 1;
+    SignY := 2 * (Quadrant div 2 mod 2) - 1;
+    PlotCirclePixel16(Center.X + SignX * X, Center.Y + SignY * Y, 255);
+    PlotCirclePixel16(Center.X + SignX * Y, Center.Y + SignY * X, 255);
+    Inc(Quadrant);
+  end;
+  while X > Y do
+  begin
+    Inc(Y);
+    Coverage := Sqrt(Sqr(Radius) - Sqr(Y));
+    Coverage := Ceil(Coverage) - Coverage;
+    if Coverage < PreviousCoverage then
+      Dec(X);
+    if X < Y then
+      Break;
+    if (X = Y) and (PreviousX = X) then
+      Break;
+    Quadrant := 0;
+    while Quadrant < 4 do
+    begin
+      SignX := 2 * (Quadrant mod 2) - 1;
+      SignY := 2 * (Quadrant div 2 mod 2) - 1;
+      PlotCirclePixel16(Center.X + SignX * X, Center.Y + SignY * Y, Trunc((1 - Coverage) * 255));
+      PlotCirclePixel16(Center.X + SignX * Y, Center.Y + SignY * X, Trunc((1 - Coverage) * 255));
+      if X - 1 >= Y then
+      begin
+        PlotCirclePixel16(Center.X + (X - 1) * SignX, Center.Y + SignY * Y, Trunc(255 * Coverage));
+        PlotCirclePixel16(Center.X + SignX * Y, Center.Y + (X - 1) * SignY, Trunc(255 * Coverage));
+      end;
+      Inc(Quadrant);
+    end;
+    PreviousCoverage := Coverage;
+    PreviousX := X;
+  end;
+end;
+
+end.
