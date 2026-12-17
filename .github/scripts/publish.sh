@@ -11,10 +11,9 @@ title="Build $date · $short"
 directory=build/release
 
 # Require every platform before exposing a release. Never upload staging trees.
+# This repository is configured for Android-only builds.
 assets=(
-  "$directory/SpaceRangersHD-Linux-x86_64.tar.gz"
   "$directory/SpaceRangersHD.apk"
-  "$directory/SpaceRangersHD-Windows-x86_64.zip"
 )
 for asset in "${assets[@]}"; do
   test -s "$asset"
