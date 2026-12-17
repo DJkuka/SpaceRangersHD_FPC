@@ -1191,7 +1191,6 @@ begin
   MessageMirrorTitle := TLabelGI.Create(MessageMirrorPanel);
   MessageMirrorTitle.PositionModeW := False;
   MessageMirrorTitle.SetDepth(100);
-  MessageMirrorTitle.SetFontName(NormalFontName);
   MessageMirrorTitle.SetText('Сообщения');
   MessageMirrorTitle.SetTextColor(TextColor);
   MessageMirrorTitle.SetTextAlignX(taxLeft);
@@ -1202,14 +1201,12 @@ begin
   MessageMirrorScaleDownButton.SetDepth(200);
   MessageMirrorScaleDownButton.HitKind := gbhRect;
   MessageMirrorScaleDownButton.SetCaption('-');
-  MessageMirrorScaleDownButton.SetCaptionFontName(BigFontName);
   MessageMirrorScaleDownButton.SetCaptionColor(TextColor);
   MessageMirrorScaleDownButton.UpCallback := MessageMirrorScaleDownClicked;
 
   MessageMirrorScaleLabel := TLabelGI.Create(MessageMirrorPanel);
   MessageMirrorScaleLabel.PositionModeW := False;
   MessageMirrorScaleLabel.SetDepth(200);
-  MessageMirrorScaleLabel.SetFontName(NormalFontName);
   MessageMirrorScaleLabel.SetTextColor(TextColor);
   MessageMirrorScaleLabel.SetTextAlignX(taxCenter);
   MessageMirrorScaleLabel.SetTextAlignY(tayCenter);
@@ -1219,7 +1216,6 @@ begin
   MessageMirrorScaleUpButton.SetDepth(200);
   MessageMirrorScaleUpButton.HitKind := gbhRect;
   MessageMirrorScaleUpButton.SetCaption('+');
-  MessageMirrorScaleUpButton.SetCaptionFontName(BigFontName);
   MessageMirrorScaleUpButton.SetCaptionColor(TextColor);
   MessageMirrorScaleUpButton.UpCallback := MessageMirrorScaleUpClicked;
 
