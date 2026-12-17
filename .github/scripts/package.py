@@ -82,6 +82,20 @@ def package(target: str) -> None:
         destination.mkdir(parents=True, exist_ok=True)
         config = BuildConfig(target, release=True, root=ROOT, android_arch="both")
         shutil.copy2(config.artifact, destination / "SpaceRangersHD.apk")
+
+        # The UI feature is gated by this independently selectable game mod.
+        mod_root = ROOT / "Mods" / "LargeMessageMirror"
+        metadata = mod_root / "ModuleInfo.txt"
+        if not metadata.is_file():
+            raise FileNotFoundError(f"Message mirror mod metadata is missing: {metadata}")
+        with zipfile.ZipFile(
+            destination / "LargeMessageMirror.zip",
+            "w",
+            compression=zipfile.ZIP_DEFLATED,
+        ) as archive:
+            for path in sorted(mod_root.rglob("*")):
+                if path.is_file():
+                    archive.write(path, path.relative_to(ROOT).as_posix())
         return
     platforms = {"linux": "Linux-x86_64", "win64": "Windows-x86_64"}
     if target not in platforms:

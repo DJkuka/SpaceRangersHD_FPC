@@ -1,0 +1,5 @@
+Name = Large Message Mirror
+Section = Interface
+SmallDescription = Shows all message icons in a larger, scrollable panel.
+FullDescription = Adds a separate, larger, touch-scrollable panel with every current message icon. The original bottom message strip remains unchanged. Enable or disable this module in the in-game Mods manager.
+NoNormalResources = True

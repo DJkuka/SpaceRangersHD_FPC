@@ -12,6 +12,7 @@ uses
   GI_Label,
   GI_MessageLoop,
   GI_Panel,
+  GI_PanelScrollBar,
   Types;
 
 type
@@ -30,6 +31,7 @@ type
     DisplayedShipId: Cardinal;
     DisplayedPlanetId: Cardinal;
     MessagePanel: TPanelGI;
+    MessageMirrorPanel: TPanelScrollBarGI;
     BackgroundImage: TImageGI;
     ShipButton: TGraphButtonGI;
     GalaxyButton: TGraphButtonGI;
@@ -89,6 +91,9 @@ type
     procedure EnableNavigationButtons;
     procedure RebuildMessageButtons(SkipLock: Boolean);
     procedure ClearMessageButtons;
+    function IsMessageMirrorEnabled: Boolean;
+    procedure ClearMessageMirror;
+    procedure RebuildMessageMirror(SkipLock: Boolean);
     function RemoveDismissibleMessages(Key: WideString): Boolean;
     procedure MessageMouseEnter(Sender: TObjectGI);
     procedure MessageMouseLeave(Sender: TObjectGI);
@@ -131,6 +136,7 @@ uses
   GameWindow,
   GI_GI,
   aMyFunction,
+  aModsInfo,
   aGalaxy,
   aScript,
   aPlayer,
@@ -250,6 +256,19 @@ begin
   MessagePanel := Self.Screen.GetByName('PM_PanelMsg') as TPanelGI;
   MessagePanelRestTop := MessagePanel.LocalPosition.Y;
   MessagePanelHiddenTop := LayoutHeight - 5;
+  MessageMirrorPanel := nil;
+  if IsMessageMirrorEnabled then
+  begin
+    MessageMirrorPanel := TPanelScrollBarGI.Create(MessagePanel.Parent);
+    MessageMirrorPanel.ScrollAxis := psaHorizontal;
+    MessageMirrorPanel.ScrollType := pstAll;
+    MessageMirrorPanel.SetDragScrollingEnabled(True);
+    MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, 46));
+    MessageMirrorPanel.SetPosition(
+        Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - 52))
+    );
+    MessageMirrorPanel.SetActive(False);
+  end;
   HelpLabel := Self.Screen.GetByName('PM_Help') as TLabelGI;
   BackgroundImage := Self.Screen.GetByName('PM_ImageBG') as TImageGI;
   if (LayoutWidth <> GameScreenWidth) or (LayoutHeight <> GameScreenHeight) then
@@ -366,6 +385,8 @@ begin
   end;
   StatusTimer := Screen.ScheduleCallbackTimer(200, 200, RefreshStatusTimer);
   MessagePanel.SetPosition(Classes.Point(MessagePanel.LocalPosition.X, MessagePanelRestTop));
+  if MessageMirrorPanel <> nil then
+    RebuildMessageMirror(False);
   Screen.GetByName('PM_Help').SetActive(False);
   EnableNavigationButtons;
   DisplayedShipId := 0;
@@ -382,6 +403,8 @@ end;
 procedure TfPanelMain.OnClose;
 begin
   NavigationLocked := False;
+  if MessageMirrorPanel <> nil then
+    MessageMirrorPanel.SetActive(False);
   if StatusTimer <> nil then
   begin
     Screen.CancelCallbackTimer(StatusTimer);
@@ -1064,6 +1087,7 @@ begin
     if not SkipLock then
       PersistentPlayerMessageLock.Leave;
   end;
+  RebuildMessageMirror(SkipLock);
   PlayUnreadMessageSounds;
   SlideMessagesIn;
   PostMouseMove;
@@ -1082,12 +1106,135 @@ begin
   Panel := Screen.GetByName('PM_PanelMsg') as TPanelGI;
   Panel.SetActive(False);
   Panel.FreeOwnedChildren;
+  ClearMessageMirror;
   Screen.GetByName('PM_WinMsg').SetActive(False);
   MessageEntry := LastPersistentPlayerMessage;
   while MessageEntry <> nil do
   begin
     MessageEntry.Button := nil;
     MessageEntry := MessageEntry.Prev;
+  end;
+end;
+
+function TfPanelMain.IsMessageMirrorEnabled: Boolean;
+var
+  I: Integer;
+begin
+  Result := False;
+  if SelectedModInfos = nil then
+    Exit;
+  for I := 0 to SelectedModInfos.Count - 1 do
+    if CompareText(TModInfo(SelectedModInfos[I]).Folder, 'LargeMessageMirror') = 0 then
+    begin
+      Result := True;
+      Exit;
+    end;
+end;
+
+procedure TfPanelMain.ClearMessageMirror;
+var
+  Child, NextChild: TObjectGI;
+begin
+  if MessageMirrorPanel = nil then
+    Exit;
+  Child := MessageMirrorPanel.FirstChild;
+  while Child <> nil do
+  begin
+    NextChild := Child.NextSibling;
+    // TPanelScrollBarGI owns two internal scrollbar controls. Only remove
+    // the mirror buttons; never destroy those controls with FreeOwnedChildren.
+    if Child is TGraphButtonGI then
+      Child.Free;
+    Child := NextChild;
+  end;
+  MessageMirrorPanel.SetScrollOffset(Classes.Point(0, 0));
+  MessageMirrorPanel.SetActive(False);
+end;
+
+procedure TfPanelMain.RebuildMessageMirror(SkipLock: Boolean);
+var
+  MessageEntry: TMessagePlayer;
+  Button: TGraphButtonGI;
+  ImageSize, ButtonSize: TPoint;
+  X, Count, MirrorHeight, IconSize, Gap: Integer;
+begin
+  if MessageMirrorPanel = nil then
+    Exit;
+  ClearMessageMirror;
+  if not IsMessageMirrorEnabled then
+    Exit;
+  if not SkipLock then
+    PersistentPlayerMessageLock.Enter;
+  try
+    MirrorHeight := 46;
+    IconSize := 36;
+    Gap := 7;
+    X := 5;
+    Count := 0;
+    MessageMirrorPanel.SetPosition(
+        Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - MirrorHeight - 6))
+    );
+    MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, MirrorHeight));
+    MessageMirrorPanel.SetActive(True);
+    MessageEntry := FirstPersistentPlayerMessage;
+    while MessageEntry <> nil do
+    begin
+      Button := TGraphButtonGI.Create(MessageMirrorPanel);
+      Button.UserValue := PtrInt(MessageEntry);
+      Button.MouseEnterCallback := MessageMouseEnter;
+      Button.MouseLeaveCallback := MessageMouseLeave;
+      Button.UpCallback := MessageClicked;
+      Button.EnterSound := 'Sound.ButtonInfoEnter';
+      Button.LeaveSound := 'Sound.ButtonInfoLeave';
+      Button.ClickSound := 'Sound.ButtonInfoClick';
+
+      if (MessageEntry.Kind = pmRadio)
+          and (GetPlayer <> nil)
+          and ((Integer(MessageEntry.Targets[0].ShipId) = GetPlayer.Id)
+              or (Integer(MessageEntry.Targets[1].ShipId) = GetPlayer.Id)
+              or (Integer(MessageEntry.Targets[2].ShipId) = GetPlayer.Id)) then
+        MessageEntry.Kind := pmRadioPlayer;
+
+      Button.SetImageNormalPath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetNormalImageName);
+      Button.SetImageNormalActivePath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetActiveImageName);
+      Button.SetImageDownPath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetPressedImageName);
+      Button.HitKind := gbhRect;
+
+      ImageSize := Button.GetMaxStateImageSize;
+      if (ImageSize.X <= 0) or (ImageSize.Y <= 0) then
+        ImageSize := Classes.Point(22, 22);
+      if ImageSize.X >= ImageSize.Y then
+        ButtonSize := Classes.Point(IconSize, Max(1, Round(ImageSize.Y * IconSize / ImageSize.X)))
+      else
+        ButtonSize := Classes.Point(Max(1, Round(ImageSize.X * IconSize / ImageSize.Y)), IconSize);
+      if Button.ImageNormal <> nil then
+        Button.ImageNormal.SetSize(ButtonSize);
+      if Button.ImageNormalActive <> nil then
+        Button.ImageNormalActive.SetSize(ButtonSize);
+      if Button.ImageDown <> nil then
+        Button.ImageDown.SetSize(ButtonSize);
+      Button.SetSize(ButtonSize);
+      Button.SetPosition(Classes.Point(X, (MirrorHeight - ButtonSize.Y) div 2));
+      Button.PositionModeW := True;
+      Button.UpdateStateImagePlacement;
+      Button.UpdateStateVisuals;
+
+      X := X + ButtonSize.X + Gap;
+      Inc(Count);
+      MessageEntry := MessageEntry.Next;
+    end;
+
+    if Count > 0 then
+    begin
+      MessageMirrorPanel.UpdateScrollRanges;
+      MessageMirrorPanel.SetScrollOffset(Classes.Point(0, 0));
+      MessageMirrorPanel.SetActive(True);
+    end
+    else
+      MessageMirrorPanel.SetActive(False);
+  finally
+    if not SkipLock then
+      PersistentPlayerMessageLock.Leave;
   end;
 end;
 

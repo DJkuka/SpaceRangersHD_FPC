@@ -14,6 +14,7 @@ directory=build/release
 # This repository is configured for Android-only builds.
 assets=(
   "$directory/SpaceRangersHD.apk"
+  "$directory/LargeMessageMirror.zip"
 )
 for asset in "${assets[@]}"; do
   test -s "$asset"
