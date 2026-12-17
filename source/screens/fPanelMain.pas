@@ -92,6 +92,7 @@ type
     procedure RebuildMessageButtons(SkipLock: Boolean);
     procedure ClearMessageButtons;
     function IsMessageMirrorEnabled: Boolean;
+    procedure EnsureMessageMirrorPanel;
     procedure ClearMessageMirror;
     procedure RebuildMessageMirror(SkipLock: Boolean);
     function RemoveDismissibleMessages(Key: WideString): Boolean;
@@ -257,18 +258,7 @@ begin
   MessagePanelRestTop := MessagePanel.LocalPosition.Y;
   MessagePanelHiddenTop := LayoutHeight - 5;
   MessageMirrorPanel := nil;
-  if IsMessageMirrorEnabled then
-  begin
-    MessageMirrorPanel := TPanelScrollBarGI.Create(MessagePanel.Parent);
-    MessageMirrorPanel.ScrollAxis := psaHorizontal;
-    MessageMirrorPanel.ScrollType := pstAll;
-    MessageMirrorPanel.SetDragScrollingEnabled(True);
-    MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, 46));
-    MessageMirrorPanel.SetPosition(
-        Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - 52))
-    );
-    MessageMirrorPanel.SetActive(False);
-  end;
+  EnsureMessageMirrorPanel;
   HelpLabel := Self.Screen.GetByName('PM_Help') as TLabelGI;
   BackgroundImage := Self.Screen.GetByName('PM_ImageBG') as TImageGI;
   if (LayoutWidth <> GameScreenWidth) or (LayoutHeight <> GameScreenHeight) then
@@ -385,6 +375,9 @@ begin
   end;
   StatusTimer := Screen.ScheduleCallbackTimer(200, 200, RefreshStatusTimer);
   MessagePanel.SetPosition(Classes.Point(MessagePanel.LocalPosition.X, MessagePanelRestTop));
+  // Mod selection can change after the main HUD was first constructed.
+  // Create the mirror lazily as well as during initial layout.
+  EnsureMessageMirrorPanel;
   if MessageMirrorPanel <> nil then
     RebuildMessageMirror(False);
   Screen.GetByName('PM_Help').SetActive(False);
@@ -1131,6 +1124,23 @@ begin
     end;
 end;
 
+procedure TfPanelMain.EnsureMessageMirrorPanel;
+begin
+  if MessageMirrorPanel <> nil then
+    Exit;
+  if (MessagePanel = nil) or not IsMessageMirrorEnabled then
+    Exit;
+  MessageMirrorPanel := TPanelScrollBarGI.Create(MessagePanel.Parent);
+  MessageMirrorPanel.ScrollAxis := psaHorizontal;
+  MessageMirrorPanel.ScrollType := pstAll;
+  MessageMirrorPanel.SetDragScrollingEnabled(True);
+  MessageMirrorPanel.SetSize(Classes.Point(MessagePanel.ClientSize.X, 46));
+  MessageMirrorPanel.SetPosition(
+      Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanelRestTop - 52))
+  );
+  MessageMirrorPanel.SetActive(False);
+end;
+
 procedure TfPanelMain.ClearMessageMirror;
 var
   Child, NextChild: TObjectGI;
@@ -1158,6 +1168,7 @@ var
   ImageSize, ButtonSize: TPoint;
   X, Count, MirrorHeight, IconSize, Gap: Integer;
 begin
+  EnsureMessageMirrorPanel;
   if MessageMirrorPanel = nil then
     Exit;
   ClearMessageMirror;
