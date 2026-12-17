@@ -1290,6 +1290,16 @@ var
   ScaleControlSize, ScaleLabelWidth, ControlsWidth, IconTop: Integer;
   ScaleFactor: Single;
 
+  function GetGiCachePath(const ImagePath: WideString): WideString;
+  begin
+    // "GI," is the TImageGI mode selector, not part of the resource cache key.
+    // TImageGI strips it before calling TgiGI.SetImagePath.
+    if Copy(ImagePath, 1, 3) = 'GI,' then
+      Result := Copy(ImagePath, 4, Length(ImagePath))
+    else
+      Result := ImagePath;
+  end;
+
   procedure PrepareScaledState(Image: TImageGI; const SourcePath: WideString; Size: TPoint);
   begin
     if Image = nil then
@@ -1299,7 +1309,7 @@ var
     Image.SetImagePath('GraphBuf');
     Image.SetSize(Size);
     if Image.GraphBufControl <> nil then
-      Image.GraphBufControl.LoadScaledGiPath(SourcePath);
+      Image.GraphBufControl.LoadScaledGiPath(GetGiCachePath(SourcePath));
   end;
 
 begin
