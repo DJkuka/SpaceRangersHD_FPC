@@ -137,7 +137,6 @@ uses
   GameWindow,
   GI_GI,
   aMyFunction,
-  aModsInfo,
   aGalaxy,
   aScript,
   aPlayer,
@@ -1111,17 +1110,26 @@ end;
 
 function TfPanelMain.IsMessageMirrorEnabled: Boolean;
 var
-  I: Integer;
+  I, Count: Integer;
+  ModFolder: WideString;
 begin
   Result := False;
-  if SelectedModInfos = nil then
+  // SelectedModInfos is a UI-manager cache and may still reflect the list
+  // from before ApplyClick. GR_Main.SelectedMods is reloaded from the
+  // persisted CurrentMod setting when the game reloads its mod data.
+  if SelectedMods = '' then
     Exit;
-  for I := 0 to SelectedModInfos.Count - 1 do
-    if CompareText(TModInfo(SelectedModInfos[I]).Folder, 'LargeMessageMirror') = 0 then
+  Count := CountDelimitedPartsW(SelectedMods, ',');
+  for I := 0 to Count - 1 do
+  begin
+    ModFolder := TrimWideString(ExtractDelimitedPartW(SelectedMods, I, ','));
+    ModFolder := ReplaceAllWideString(ModFolder, '/', '\\');
+    if CompareText(ModFolder, 'LargeMessageMirror') = 0 then
     begin
       Result := True;
       Exit;
     end;
+  end;
 end;
 
 procedure TfPanelMain.EnsureMessageMirrorPanel;
@@ -1240,9 +1248,13 @@ begin
       MessageMirrorPanel.UpdateScrollRanges;
       MessageMirrorPanel.SetScrollOffset(Classes.Point(0, 0));
       MessageMirrorPanel.SetActive(True);
+      LogGameMessage(gllInfo, 'ui', 'LargeMessageMirror displayed icons: ' + IntToWideString(Count));
     end
     else
+    begin
       MessageMirrorPanel.SetActive(False);
+      LogGameMessage(gllInfo, 'ui', 'LargeMessageMirror enabled, but there are no persistent messages to display');
+    end;
   finally
     if not SkipLock then
       PersistentPlayerMessageLock.Leave;
