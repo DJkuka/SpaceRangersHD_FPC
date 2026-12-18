@@ -305,6 +305,9 @@ begin
   Self.Screen.SetHelpCallback(ShowControlHelp);
   CurrentDateColor := GetStyleColorGI('PanelMain.TextColor', 200, 240, 255);
   AdvancingDateColor := GetStyleColorGI('PanelMain.DateTransitionColor', 6, 166, 198);
+  // Apply the optional HUD scale only after the stock responsive layout has
+  // established the final container sizes and child positions.
+  FinalizeLayout;
 end;
 
 procedure TfPanelMain.FinalizeLayout;
