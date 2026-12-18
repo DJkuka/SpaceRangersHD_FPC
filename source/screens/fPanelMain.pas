@@ -311,26 +311,26 @@ procedure TfPanelMain.FinalizeLayout;
 var
   Delta: TPoint;
   ScaleFactor: Single;
-  Control: TObjectGI;
-
-  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
+  procedure ApplyScaleAroundBottomEdge(Control: TObjectGI; ExtraScale: Single; RightAligned: Boolean);
   var
     AbsolutePosition, ParentPosition: TPoint;
     NewPosition: TPoint;
   begin
     if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
       Exit;
-    // Preserve the control's original bottom-center while its artwork,
-    // descendants and hit-test coordinates receive the additional scale.
+    // Keep the selected outer edge fixed. The left and right button groups
+    // grow inward, leaving the empty middle of the original bar untouched.
     AbsolutePosition := Control.AbsolutePosition;
     ParentPosition := Control.Parent.AbsolutePosition;
     Control.DisplayScale := Control.DisplayScale * ExtraScale;
-    NewPosition := Classes.Point(
-        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
-            - ParentPosition.X - Control.ClientSize.X div 2,
-        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
-            - ParentPosition.Y - Control.ClientSize.Y
-    );
+    if RightAligned then
+      NewPosition.X := Round((AbsolutePosition.X + Control.ClientSize.X) / ExtraScale)
+          - ParentPosition.X - Control.ClientSize.X
+    else
+      NewPosition.X := Round(AbsolutePosition.X / ExtraScale) - ParentPosition.X;
+    // The bottom edge remains fixed so the enlarged controls grow upward.
+    NewPosition.Y := Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
+        - ParentPosition.Y - Control.ClientSize.Y;
     Control.SetPosition(NewPosition);
   end;
 
@@ -348,7 +348,7 @@ var
       Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
     else
       Control.SetPosition(Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + Delta.Y));
-    ApplyScaleAroundBottomCenter(Control, ScaleFactor);
+    ApplyScaleAroundBottomEdge(Control, ScaleFactor, RightAligned);
   end;
 
 begin
@@ -361,27 +361,14 @@ begin
   end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
-  // The main bottom bar is a shared parent of the ship, galaxy, quest,
-  // end-turn and menu controls. Scaling this one subtree also scales their
-  // artwork, captions, spacing and touch hitboxes without rebuilding assets.
-  ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
-
-  // The message mirror is created beside the original message strip. If its
-  // parent happens to be inside the scaled bar subtree, cancel only the extra
-  // bar scale so the separate mirror keeps its own configured dimensions.
-  if MessageMirrorPanel <> nil then
-  begin
-    Control := MessageMirrorPanel;
-    while Control <> nil do
-    begin
-      if Control = ShipButton.Parent then
-      begin
-        MessageMirrorPanel.DisplayScale := 1 / ScaleFactor;
-        Break;
-      end;
-      Control := Control.Parent;
-    end;
-  end;
+  // Scale the actual edge buttons individually instead of enlarging the
+  // full-width bar container. Left and right groups grow inward from the
+  // screen edges; the unused middle area and the mirror panel stay unchanged.
+  ApplyScaleAroundBottomEdge(ShipButton, ScaleFactor, False);
+  ApplyScaleAroundBottomEdge(GalaxyButton, ScaleFactor, False);
+  ApplyScaleAroundBottomEdge(QuestButton, ScaleFactor, False);
+  ApplyScaleAroundBottomEdge(EndTurnButton, ScaleFactor, True);
+  ApplyScaleAroundBottomEdge(MenuButton, ScaleFactor, True);
 
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
