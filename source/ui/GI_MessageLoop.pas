@@ -1896,8 +1896,14 @@ begin
             else
             begin
               RootUiObject.AttachOwnedChild(PopupController);
-              DrawQueuedUpdateRects;
-              RootUiObject.UnlinkOwnedChild(PopupController);
+              try
+                DrawQueuedUpdateRects;
+              finally
+                // PopupController is a global singleton. Never leave it owned
+                // by this screen if drawing raises an exception.
+                if PopupController.Parent = RootUiObject then
+                  RootUiObject.UnlinkOwnedChild(PopupController);
+              end;
             end;
             FinishQueuedDraw;
             Stage := 17;
@@ -2022,10 +2028,16 @@ begin
           begin
             Stage := 16;
             RootUiObject.AttachOwnedChild(PopupController);
-            Stage := 17;
-            DrawFrame;
+            try
+              Stage := 17;
+              DrawFrame;
+            finally
+              // Keep the global popup controller independent from screen
+              // lifetime, including the exceptional draw/teardown path.
+              if PopupController.Parent = RootUiObject then
+                RootUiObject.UnlinkOwnedChild(PopupController);
+            end;
             Stage := 18;
-            RootUiObject.UnlinkOwnedChild(PopupController);
           end;
           Stage := 19;
           if not (VSyncEnabled or GameWindowUsesCanvas) then
