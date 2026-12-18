@@ -315,6 +315,27 @@ var
   Delta: TPoint;
   ScaleFactor: Single;
 
+  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
+  var
+    AbsolutePosition, ParentPosition: TPoint;
+    NewPosition: TPoint;
+  begin
+    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+      Exit;
+    // Preserve the control's original bottom-center while its artwork,
+    // descendants and hit-test coordinates receive the additional scale.
+    AbsolutePosition := Control.AbsolutePosition;
+    ParentPosition := Control.Parent.AbsolutePosition;
+    Control.DisplayScale := Control.DisplayScale * ExtraScale;
+    NewPosition := Classes.Point(
+        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
+            - ParentPosition.X - Control.ClientSize.X div 2,
+        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
+            - ParentPosition.Y - Control.ClientSize.Y
+    );
+    Control.SetPosition(NewPosition);
+  end;
+
   procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
   var
     OldAbsolute, ParentAbsolute, NewPosition: TPoint;
@@ -322,8 +343,6 @@ var
   begin
     if (Control = nil) or (Container = nil) or (Control.Parent <> Container) then
       Exit;
-    // Keep the left or right edge of the group fixed. Every child receives
-    // the same affine transform, so gaps between buttons and labels scale too.
     OldAbsolute := Control.AbsolutePosition;
     ParentAbsolute := Container.AbsolutePosition;
     if AnchorRight then
@@ -331,13 +350,11 @@ var
     else
       AnchorX := ParentAbsolute.X;
     AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
-
     if AnchorRight then
       NewPosition.X := AnchorX - Round((AnchorX - OldAbsolute.X) * ScaleFactor) - ParentAbsolute.X
     else
       NewPosition.X := AnchorX + Round((OldAbsolute.X - AnchorX) * ScaleFactor) - ParentAbsolute.X;
     NewPosition.Y := AnchorY - Round((AnchorY - OldAbsolute.Y) * ScaleFactor) - ParentAbsolute.Y;
-
     Control.DisplayScale := Control.DisplayScale * ScaleFactor;
     Control.SetPosition(NewPosition);
   end;
@@ -353,8 +370,7 @@ var
     while Child <> nil do
     begin
       NextChild := Child.NextSibling;
-      // The full-width background must remain stretched to the viewport;
-      // scaling it as one image would push both decorative ends off-screen.
+      // Keep the full-width background and help strip at their responsive size.
       if (Child.ControlName <> 'PM_ImageBG') and (Child.ControlName <> 'PM_Help') then
       begin
         UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
@@ -372,11 +388,14 @@ var
     Control := Screen.FindControlByPath(Name);
     if Control = nil then
       Exit;
-    Control.DisplayScale := Panel.DisplayScale * ScaleFactor;
+    // Planet/station navigation and transaction labels are siblings of the
+    // common bar in the original layouts. Keep their depth and callbacks.
+    Control.DisplayScale := Panel.DisplayScale;
     if RightAligned then
       Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
     else
       Control.SetPosition(Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + Delta.Y));
+    ApplyScaleAroundBottomCenter(Control, ScaleFactor);
   end;
 
 begin
@@ -389,13 +408,13 @@ begin
   end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
-  // Transform all children of the common bottom-bar container as two groups.
-  // This keeps button spacing and associated indicators in proportion rather
-  // than enlarging individual buttons into their neighbours.
-  ScaleBarChildren(ShipButton.Parent);
+  // The main bottom bar is a shared parent of the ship, galaxy, quest,
+  // end-turn and menu controls. Scaling this one subtree also scales their
+  // artwork, captions, spacing and touch hitboxes without rebuilding assets.
+  ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
 
-  // The message-icon strip is a separate full-width panel. Its contents are
-  // left-anchored and scaled independently; the strip itself keeps its width.
+  // The message icon strip is a separate full-width sibling panel.
+  // Scale its icon children while leaving the strip's background/width intact.
   ScaleBarChildren(MessagePanel);
 
   AlignBarPart('PanelPlanet', True);
