@@ -1320,19 +1320,27 @@ var
   procedure PrepareScaledState(Image: TImageGI; SourceSize: TPoint; Scale: Single);
   var
     ScaledSize: TPoint;
+    SourcePath: WideString;
   begin
     if Image = nil then
       Exit;
-    // Resize the existing image control itself. DisplayScale transforms the
-    // absolute coordinates and clipping of the entire child tree, which can
-    // move an icon away from its button at non-100% scales.
     ScaledSize := Classes.Point(
         Max(1, Round(SourceSize.X * Scale)),
         Max(1, Round(SourceSize.Y * Scale))
     );
+    SourcePath := Image.GetImagePath;
+    // The original controls render GI assets at their native texture size;
+    // changing only their bounds does not enlarge the pixels. Decode each
+    // state into a GraphBuf and resample it to the requested output size.
+    if Pos('GI,', SourcePath) = 1 then
+      Delete(SourcePath, 1, 3);
+    if SourcePath = '' then
+      Exit;
+    Image.SetImagePath('GraphBuf');
     Image.DisplayScale := 1;
     Image.SetSize(ScaledSize);
     Image.SetPosition(Classes.Point(0, 0));
+    Image.GraphBufControl.LoadScaledGiPath(SourcePath);
   end;
 
 begin
