@@ -102,6 +102,7 @@ type
     function IsMessageMirrorEnabled: Boolean;
     procedure EnsureMessageMirrorPanel;
     procedure ClearMessageMirror;
+    procedure FinalizeMessageMirror;
     procedure RebuildMessageMirror(SkipLock: Boolean);
     procedure MessageMirrorScaleDownClicked(Sender: TObjectGI);
     procedure MessageMirrorScaleUpClicked(Sender: TObjectGI);
@@ -1250,6 +1251,22 @@ begin
   MessageMirrorPanel.SetActive(False);
 end;
 
+procedure TfPanelMain.FinalizeMessageMirror;
+begin
+  if MessageMirrorPanel <> nil then
+  begin
+    MessageMirrorPanel.SetActive(False);
+    MessageMirrorPanel.Free;
+  end;
+  MessageMirrorPanel := nil;
+  MessageMirrorFrame := nil;
+  MessageMirrorTitle := nil;
+  MessageMirrorScaleLabel := nil;
+  MessageMirrorScaleDownButton := nil;
+  MessageMirrorScaleUpButton := nil;
+  MessageMirrorIconSpacer := nil;
+end;
+
 procedure TfPanelMain.MessageMirrorScaleDownClicked(Sender: TObjectGI);
 begin
   if MessageMirrorScalePercent > 100 then
@@ -2022,6 +2039,9 @@ destructor TMessageLoopGIWithMainPanel.Destroy;
 begin
   if MainPanel <> nil then
   begin
+    // The mirror is attached to the global UI tree, not owned by MainPanel.
+    // Destroy it while its callback target is still alive.
+    MainPanel.FinalizeMessageMirror;
     MainPanel.Free;
     MainPanel := nil;
   end;
