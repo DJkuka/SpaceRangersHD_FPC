@@ -537,6 +537,25 @@ var
     Control.DisplayScale := HudScale;
   end;
 
+  procedure ApplyExtraHudScale(Control: TObjectGI; ExtraScale: Single);
+  var
+    AbsolutePosition, ParentPosition, NewPosition: TPoint;
+  begin
+    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+      Exit;
+    AbsolutePosition := Control.AbsolutePosition;
+    ParentPosition := Control.Parent.AbsolutePosition;
+    Control.DisplayScale := Control.DisplayScale * ExtraScale;
+    // Anchor the complete weapon-control group at its bottom center.
+    NewPosition := Classes.Point(
+        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
+            - ParentPosition.X - Control.ClientSize.X div 2,
+        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
+            - ParentPosition.Y - Control.ClientSize.Y
+    );
+    Control.SetPosition(NewPosition);
+  end;
+
 begin
   inherited InitializeLayout;
   HudSize := GetMobileHudLayoutSize;
@@ -572,6 +591,12 @@ begin
       DisplayScale := HudScale;
     end;
     PlaceHud(FindByNameRecursive('PanelSpace'), HudExtraWidth div 2, HudExtraHeight div 2);
+    // PanelSpace is a separate branch from PanelMain. Apply the same optional
+    // HUD enlargement to the weapon buttons, their images and touch areas.
+    ApplyExtraHudScale(
+        FindByNameRecursive('PanelSpace'),
+        EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0
+    );
     if GiResourceVariant = 2 then
       FindByNameRecursive('PanelLoad').SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)))
     else if GiResourceVariant = 1 then
