@@ -591,12 +591,14 @@ begin
       DisplayScale := HudScale;
     end;
     PlaceHud(FindByNameRecursive('PanelSpace'), HudExtraWidth div 2, HudExtraHeight div 2);
+    RootUiObject.UpdateAbsolutePosition;
     // PanelSpace is a separate branch from PanelMain. Apply the same optional
     // HUD enlargement to the weapon buttons, their images and touch areas.
     ApplyExtraHudScale(
         FindByNameRecursive('PanelSpace'),
         EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0
     );
+    RootUiObject.UpdateAbsolutePosition;
     if GiResourceVariant = 2 then
       FindByNameRecursive('PanelLoad').SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)))
     else if GiResourceVariant = 1 then
