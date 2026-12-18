@@ -313,12 +313,147 @@ end;
 procedure TfPanelMain.FinalizeLayout;
 var
   ScaleFactor: Single;
-  BarContainer, Child, NextChild: TObjectGI;
-  AnchorLeft, AnchorRight, AnchorBottom: Integer;
+  BarContainer, WinMessagePanel, Child, NextChild: TObjectGI;
+  AnchorLeft, AnchorRight, AnchorBottom, AnchorMiddle: Integer;
   DeltaX, DeltaY: Integer;
-  UseRightAnchor: Boolean;
+
+  function IsWithin(Control, Ancestor: TObjectGI): Boolean;
+  var
+    Node: TObjectGI;
+  begin
+    Result := False;
+    Node := Control;
+    while Node <> nil do
+    begin
+      if Node = Ancestor then
+      begin
+        Result := True;
+        Exit;
+      end;
+      Node := Node.Parent;
+    end;
+  end;
+
+  function ContainsControl(Control, Target: TObjectGI): Boolean;
+  begin
+    Result := IsWithin(Target, Control);
+  end;
+
+  function IsExcludedBranch(Control: TObjectGI): Boolean;
+  begin
+    Result :=
+        (Control = nil)
+        or (Control = MessagePanel)
+        or (Control = MessageMirrorPanel)
+        or (Control = WinMessagePanel)
+        or IsWithin(Control, MessagePanel)
+        or IsWithin(Control, MessageMirrorPanel)
+        or IsWithin(Control, WinMessagePanel);
+  end;
+
+  procedure ShiftForAnchor(Control: TObjectGI; ApplyScale, MoveVertical: Boolean);
+  var
+    UseRightAnchor: Boolean;
+  begin
+    if Control = nil then
+      Exit;
+    UseRightAnchor := (Control.AbsolutePosition.X + Control.ClientSize.X div 2) >= AnchorMiddle;
+    if UseRightAnchor then
+      DeltaX := Round(AnchorRight * (1 / ScaleFactor - 1))
+    else
+      DeltaX := Round(AnchorLeft * (1 / ScaleFactor - 1));
+    if MoveVertical then
+      DeltaY := Round(AnchorBottom * (1 / ScaleFactor - 1))
+    else
+      DeltaY := 0;
+    if ApplyScale then
+      Control.DisplayScale := Control.DisplayScale * ScaleFactor;
+    Control.SetPosition(
+        Classes.Point(Control.LocalPosition.X + DeltaX, Control.LocalPosition.Y + DeltaY)
+    );
+  end;
+
+  procedure ReanchorScaledDescendants(Container: TObjectGI; ApplyScale, MoveVertical: Boolean);
+  var
+    Item, NextItem: TObjectGI;
+  begin
+    if Container = nil then
+      Exit;
+    Item := Container.FirstChild;
+    while Item <> nil do
+    begin
+      NextItem := Item.NextSibling;
+      if not IsExcludedBranch(Item)
+          and (Item.ControlName <> 'PM_ImageBG')
+          and (Item.ControlName <> 'PM_Help')
+          and (Item.ControlName <> 'PM_PanelMsg')
+          and (Item.ControlName <> 'PM_WinMsg') then
+      begin
+        // Wide intermediate containers may hold both edge groups. Keep those
+        // containers in place and anchor their narrower child groups separately.
+        if (Item.ClientSize.X > (AnchorRight - AnchorLeft) div 2)
+            and (Item.FirstChild <> nil) then
+          ReanchorScaledDescendants(Item, ApplyScale, MoveVertical)
+        else
+          ShiftForAnchor(Item, ApplyScale, MoveVertical);
+      end;
+      Item := NextItem;
+    end;
+  end;
+
+  procedure ScaleIndependentBranch(Control: TObjectGI);
+  begin
+    if (Control = nil) or IsExcludedBranch(Control)
+        or IsWithin(Control, BarContainer) then
+      Exit;
+    // A narrow panel is one visual group. A full-width container may contain
+    // separate left/right groups, so scale it once and anchor those groups below.
+    if (Control.ClientSize.X > (AnchorRight - AnchorLeft) div 2)
+        and (Control.FirstChild <> nil) then
+    begin
+      Control.DisplayScale := Control.DisplayScale * ScaleFactor;
+      DeltaY := Round(AnchorBottom * (1 / ScaleFactor - 1));
+      Control.SetPosition(
+          Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + DeltaY)
+      );
+      ReanchorScaledDescendants(Control, False, False);
+    end
+    else
+      ShiftForAnchor(Control, True, True);
+  end;
+
+  procedure ProcessIndependentBranches(Container: TObjectGI);
+  var
+    Item, NextItem: TObjectGI;
+  begin
+    if Container = nil then
+      Exit;
+    Item := Container.FirstChild;
+    while Item <> nil do
+    begin
+      NextItem := Item.NextSibling;
+      if IsWithin(Item, BarContainer)
+          or IsExcludedBranch(Item) then
+      begin
+        // If this node is an ancestor of a managed branch, search its siblings
+        // instead of scaling the ancestor and accidentally scaling the mirror.
+        if ContainsControl(Item, BarContainer)
+            or ContainsControl(Item, MessagePanel)
+            or ContainsControl(Item, MessageMirrorPanel)
+            or ContainsControl(Item, WinMessagePanel) then
+          ProcessIndependentBranches(Item);
+      end
+      else if (Item.ControlName <> 'PM_ImageBG')
+          and (Item.ControlName <> 'PM_Help') then
+        ScaleIndependentBranch(Item);
+      Item := NextItem;
+    end;
+  end;
+
 begin
   ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+  if ScaleFactor = 1 then
+    Exit;
 
   Screen.RootUiObject.UpdateAbsolutePosition;
   if (Panel.DisplayScale <> 1) and (Panel.Parent <> nil) then
@@ -328,35 +463,33 @@ begin
   end;
 
   BarContainer := ShipButton.Parent;
-  if (BarContainer = nil) or (ScaleFactor = 1) then
+  WinMessagePanel := Screen.GetByName('PM_WinMsg');
+  if (BarContainer = nil) or (Panel = nil) then
     Exit;
 
-  // Scale the common bar container, not each button independently. This makes
-  // child drawing and hit testing use the same transformed coordinate space,
-  // avoiding clipping at the unscaled parent bounds.
-  AnchorLeft := BarContainer.AbsolutePosition.X;
-  AnchorRight := AnchorLeft + BarContainer.ClientSize.X;
-  AnchorBottom := BarContainer.AbsolutePosition.Y + BarContainer.ClientSize.Y;
+  // All horizontal anchors are measured in the original logical coordinate
+  // space, before changing DisplayScale or any positions.
+  AnchorLeft := Panel.AbsolutePosition.X;
+  AnchorRight := AnchorLeft + Panel.ClientSize.X;
+  AnchorBottom := Panel.AbsolutePosition.Y + Panel.ClientSize.Y;
+  AnchorMiddle := (AnchorLeft + AnchorRight) div 2;
 
-  // DisplayScale transforms absolute coordinates from the screen origin.
-  // Move the container upward so its bottom edge remains fixed on screen.
-  DeltaY := Round(AnchorBottom * (1 / ScaleFactor - 1));
+  // Scale the main bar container as one subtree. Narrow descendants are
+  // shifted to their own side's anchor; nested images and labels inherit the
+  // same scale from their button/panel and therefore stay aligned with it.
   BarContainer.DisplayScale := BarContainer.DisplayScale * ScaleFactor;
+  DeltaY := Round(AnchorBottom * (1 / ScaleFactor - 1));
   BarContainer.SetPosition(
       Classes.Point(BarContainer.LocalPosition.X, BarContainer.LocalPosition.Y + DeltaY)
   );
 
-  // Keep the background viewport-wide while allowing it to grow vertically.
-  // The help strip stays at its original size and position. All other children
-  // inherit the common container scale.
   Child := BarContainer.FirstChild;
   while Child <> nil do
   begin
     NextChild := Child.NextSibling;
     if Child.ControlName = 'PM_ImageBG' then
     begin
-      // Keep the background exactly viewport-wide while letting it grow
-      // upward with the scaled bar.
+      // The background remains viewport-wide and grows upward with the bar.
       DeltaX := Round(AnchorLeft * (1 / ScaleFactor - 1));
       Child.SetPosition(
           Classes.Point(Child.LocalPosition.X + DeltaX, Child.LocalPosition.Y)
@@ -367,32 +500,36 @@ begin
     end
     else if Child.ControlName = 'PM_Help' then
     begin
-      // Help text is not part of the enlarged status bar.
+      // Keep the help strip at its original size and screen position.
       Child.DisplayScale := Child.DisplayScale / ScaleFactor;
       Child.SetPosition(
           Classes.Point(Child.LocalPosition.X, Child.LocalPosition.Y - DeltaY)
       );
     end
-    else
+    else if not IsExcludedBranch(Child)
+        and (Child.ControlName <> 'PM_PanelMsg')
+        and (Child.ControlName <> 'PM_WinMsg') then
     begin
-      // Expand the left and right groups away from their respective screen
-      // edges. Their visual size and hit area are both inherited from the
-      // scaled container, while the chosen outer edge remains stationary.
-      UseRightAnchor := (Child.AbsolutePosition.X + Child.ClientSize.X div 2)
-          >= (AnchorLeft + AnchorRight) div 2;
-      if UseRightAnchor then
-        DeltaX := Round(AnchorRight * (1 / ScaleFactor - 1))
+      if (Child.ClientSize.X > (AnchorRight - AnchorLeft) div 2)
+          and (Child.FirstChild <> nil) then
+        ReanchorScaledDescendants(Child, False, False)
       else
-        DeltaX := Round(AnchorLeft * (1 / ScaleFactor - 1));
-      Child.SetPosition(
-          Classes.Point(Child.LocalPosition.X + DeltaX, Child.LocalPosition.Y)
-      );
+        ShiftForAnchor(Child, False, False);
     end;
     Child := NextChild;
   end;
 
-  // PM_PanelMsg and the LargeMessageMirror sibling are deliberately excluded:
-  // message presentation remains independent of the bottom status-bar scale.
+  // The message-icon strip is its own subtree. Scale its actual icon/button
+  // groups, not the full-width strip, so the independent LargeMessageMirror
+  // sibling is not affected.
+  if (MessagePanel <> nil) and not IsWithin(MessagePanel, BarContainer) then
+    ReanchorScaledDescendants(MessagePanel, True, True);
+
+  // Other bottom-HUD panels can be siblings or nested branches outside the
+  // ship-button container (for example weapon and status panels). Scale each
+  // such branch once, keeping message windows and LargeMessageMirror separate.
+  ProcessIndependentBranches(Panel);
+
   Screen.RootUiObject.UpdateAbsolutePosition;
 end;
 
