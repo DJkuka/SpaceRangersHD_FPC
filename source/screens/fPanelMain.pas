@@ -332,11 +332,13 @@ var
       AnchorX := ParentAbsolute.X;
     AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
 
-    if AnchorRight then
-      NewPosition.X := AnchorX - Round((AnchorX - OldAbsolute.X) * ScaleFactor) - ParentAbsolute.X
-    else
-      NewPosition.X := AnchorX + Round((OldAbsolute.X - AnchorX) * ScaleFactor) - ParentAbsolute.X;
-    NewPosition.Y := AnchorY - Round((AnchorY - OldAbsolute.Y) * ScaleFactor) - ParentAbsolute.Y;
+    // DisplayScale transforms absolute logical coordinates from the screen
+    // origin. Compensate the position by the anchor offset before applying the
+    // child scale, otherwise the position offset is scaled a second time.
+    NewPosition.X := OldAbsolute.X
+        + Round(AnchorX * (1 / ScaleFactor - 1)) - ParentAbsolute.X;
+    NewPosition.Y := OldAbsolute.Y
+        + Round(AnchorY * (1 / ScaleFactor - 1)) - ParentAbsolute.Y;
 
     Control.DisplayScale := Control.DisplayScale * ScaleFactor;
     Control.SetPosition(NewPosition);
