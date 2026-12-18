@@ -336,6 +336,51 @@ var
     Control.SetPosition(NewPosition);
   end;
 
+  procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
+  var
+    OldAbsolute, ParentAbsolute, NewPosition: TPoint;
+    AnchorX, AnchorY: Integer;
+  begin
+    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) then
+      Exit;
+    OldAbsolute := Control.AbsolutePosition;
+    ParentAbsolute := Container.AbsolutePosition;
+    if AnchorRight then
+      AnchorX := ParentAbsolute.X + Container.ClientSize.X
+    else
+      AnchorX := ParentAbsolute.X;
+    AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
+    if AnchorRight then
+      NewPosition.X := AnchorX - Round((AnchorX - OldAbsolute.X) * ScaleFactor) - ParentAbsolute.X
+    else
+      NewPosition.X := AnchorX + Round((OldAbsolute.X - AnchorX) * ScaleFactor) - ParentAbsolute.X;
+    NewPosition.Y := AnchorY - Round((AnchorY - OldAbsolute.Y) * ScaleFactor) - ParentAbsolute.Y;
+    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
+    Control.SetPosition(NewPosition);
+  end;
+
+  procedure ScaleBarChildren(Container: TObjectGI);
+  var
+    Child, NextChild: TObjectGI;
+    UseRightAnchor: Boolean;
+  begin
+    if Container = nil then
+      Exit;
+    Child := Container.FirstChild;
+    while Child <> nil do
+    begin
+      NextChild := Child.NextSibling;
+      // Keep the full-width background and help strip at their responsive size.
+      if (Child.ControlName <> 'PM_ImageBG') and (Child.ControlName <> 'PM_Help') then
+      begin
+        UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
+            >= (Container.ClientSize.X div 2);
+        ScaleChildFromEdge(Child, Container, UseRightAnchor);
+      end;
+      Child := NextChild;
+    end;
+  end;
+
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
   var
     Control: TObjectGI;
@@ -367,6 +412,10 @@ begin
   // end-turn and menu controls. Scaling this one subtree also scales their
   // artwork, captions, spacing and touch hitboxes without rebuilding assets.
   ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
+
+  // The message icon strip is a separate full-width sibling panel.
+  // Scale its icon children while leaving the strip's background/width intact.
+  ScaleBarChildren(MessagePanel);
 
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
