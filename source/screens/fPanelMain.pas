@@ -313,98 +313,73 @@ end;
 procedure TfPanelMain.FinalizeLayout;
 var
   ScaleFactor: Single;
-
-  procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
-  var
-    OldAbsolute, ParentAbsolute, NewPosition: TPoint;
-    AnchorX, AnchorY: Integer;
-  begin
-    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) then
-      Exit;
-    // Keep the left or right edge of the group fixed. Every child receives
-    // the same affine transform, so gaps between buttons and labels scale too.
-    OldAbsolute := Control.AbsolutePosition;
-    ParentAbsolute := Container.AbsolutePosition;
-    if AnchorRight then
-      AnchorX := ParentAbsolute.X + Container.ClientSize.X
-    else
-      AnchorX := ParentAbsolute.X;
-    AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
-
-    // DisplayScale multiplies the complete absolute coordinate from the
-    // screen origin. To keep the chosen screen-space anchor fixed while the
-    // child scale grows, expand the logical offset from that anchor by 1/F.
-    NewPosition.X := AnchorX
-        + Round((OldAbsolute.X - AnchorX) / ScaleFactor) - ParentAbsolute.X;
-    NewPosition.Y := AnchorY
-        + Round((OldAbsolute.Y - AnchorY) / ScaleFactor) - ParentAbsolute.Y;
-
-    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
-    Control.SetPosition(NewPosition);
-  end;
-
-  procedure ScaleBarChildren(Container: TObjectGI);
-  var
-    Child, NextChild: TObjectGI;
-    UseRightAnchor: Boolean;
-  begin
-    if Container = nil then
-      Exit;
-    Child := Container.FirstChild;
-    while Child <> nil do
-    begin
-      NextChild := Child.NextSibling;
-      // The full-width background must remain stretched to the viewport;
-      // scaling it as one image would push both decorative ends off-screen.
-      if (Child.ControlName <> 'PM_ImageBG') and (Child.ControlName <> 'PM_Help') then
-      begin
-        UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
-            >= (Container.ClientSize.X div 2);
-        ScaleChildFromEdge(Child, Container, UseRightAnchor);
-      end;
-      Child := NextChild;
-    end;
-  end;
-
-  procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
-  var
-    Control: TObjectGI;
-  begin
-    Control := Screen.FindControlByPath(Name);
-    if (Control = nil) or (Control.Parent = nil) then
-      Exit;
-    // The parent already contributes Panel.DisplayScale to GetDisplayScale.
-    // Apply only the additional HUD factor, and anchor the control to its own
-    // parent's edge using the same absolute-coordinate transform as the bar.
-    ScaleChildFromEdge(Control, Control.Parent, RightAligned);
-  end;
-
+  BarContainer, Child, NextChild: TObjectGI;
+  AnchorLeft, AnchorRight, AnchorBottom: Integer;
+  DeltaX, DeltaY: Integer;
+  UseRightAnchor: Boolean;
 begin
   ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+
   Screen.RootUiObject.UpdateAbsolutePosition;
-  if Panel.DisplayScale <> 1 then
+  if (Panel.DisplayScale <> 1) and (Panel.Parent <> nil) then
   begin
     Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
     Screen.RootUiObject.UpdateAbsolutePosition;
   end;
 
-  // Transform all children of the common bottom-bar container as two groups.
-  // This keeps button spacing and associated indicators in proportion rather
-  // than enlarging individual buttons into their neighbours.
-  ScaleBarChildren(ShipButton.Parent);
+  BarContainer := ShipButton.Parent;
+  if (BarContainer = nil) or (ScaleFactor = 1) then
+    Exit;
 
-  // The message-icon strip is a separate full-width panel. Its contents are
-  // left-anchored and scaled independently; the strip itself keeps its width.
-  ScaleBarChildren(MessagePanel);
+  // Scale the common bar container, not each button independently. This makes
+  // child drawing and hit testing use the same transformed coordinate space,
+  // avoiding clipping at the unscaled parent bounds.
+  AnchorLeft := BarContainer.AbsolutePosition.X;
+  AnchorRight := AnchorLeft + BarContainer.ClientSize.X;
+  AnchorBottom := BarContainer.AbsolutePosition.Y + BarContainer.ClientSize.Y;
 
-  AlignBarPart('PanelPlanet', True);
-  AlignBarPart('PanelPlanetNO', True);
-  AlignBarPart('PanelRuins', True);
-  AlignBarPart('ADD_WarningSpace', True);
-  AlignBarPart('ADD_WarningMoney', True);
-  AlignBarPart('ADD_Space', True);
-  AlignBarPart('ADD_Money', True);
-  AlignBarPart('GS_Help', False);
+  // DisplayScale transforms absolute coordinates from the screen origin.
+  // Move the container upward so its bottom edge remains fixed on screen.
+  DeltaY := Round(AnchorBottom * (1 / ScaleFactor - 1));
+  BarContainer.DisplayScale := BarContainer.DisplayScale * ScaleFactor;
+  BarContainer.SetPosition(
+      Classes.Point(BarContainer.LocalPosition.X, BarContainer.LocalPosition.Y + DeltaY)
+  );
+
+  // The full-width background and help strip must keep their original size.
+  // Cancel the container scale for these two children and compensate for its
+  // vertical movement. All other children inherit the container scale.
+  Child := BarContainer.FirstChild;
+  while Child <> nil do
+  begin
+    NextChild := Child.NextSibling;
+    if (Child.ControlName = 'PM_ImageBG') or (Child.ControlName = 'PM_Help') then
+    begin
+      Child.DisplayScale := Child.DisplayScale / ScaleFactor;
+      Child.SetPosition(
+          Classes.Point(Child.LocalPosition.X, Child.LocalPosition.Y - DeltaY)
+      );
+    end
+    else
+    begin
+      // Expand the left and right groups away from their respective screen
+      // edges. Their visual size and hit area are both inherited from the
+      // scaled container, while the chosen outer edge remains stationary.
+      UseRightAnchor := (Child.AbsolutePosition.X + Child.ClientSize.X div 2)
+          >= (AnchorLeft + AnchorRight) div 2;
+      if UseRightAnchor then
+        DeltaX := Round(AnchorRight * (1 / ScaleFactor - 1))
+      else
+        DeltaX := Round(AnchorLeft * (1 / ScaleFactor - 1));
+      Child.SetPosition(
+          Classes.Point(Child.LocalPosition.X + DeltaX, Child.LocalPosition.Y)
+      );
+    end;
+    Child := NextChild;
+  end;
+
+  // PM_PanelMsg and the LargeMessageMirror sibling are deliberately excluded:
+  // message presentation remains independent of the bottom status-bar scale.
   Screen.RootUiObject.UpdateAbsolutePosition;
 end;
 
