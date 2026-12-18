@@ -1007,6 +1007,14 @@ begin
             MinSpaceZoomPercent,
             MaxSpaceZoomPercent
         );
+  HudBarScalePercent := 100;
+  if UserSettingsConfig.CountParamsByPath('HudBarScalePercent') > 0 then
+    HudBarScalePercent :=
+        EnsureRange(
+            StrToIntDef(AnsiString(UserSettingsConfig.GetParamByPathOrMarker('HudBarScalePercent')), HudBarScalePercent),
+            MinHudBarScalePercent,
+            MaxHudBarScalePercent
+        );
   SpacePinchZoom := True;
   if UserSettingsConfig.CountParamsByPath('SpacePinchZoom') > 0 then
     SpacePinchZoom := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('SpacePinchZoom'));

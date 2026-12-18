@@ -382,6 +382,13 @@ begin
           False
       );
   AddOptionSlider(ValueLabel, MinSpaceZoomPercent, MaxSpaceZoomPercent, SpaceZoomPercent, 1, FormatInteger);
+  ValueLabel :=
+      AddOptionLabel(
+          'HudBarScalePercent',
+          OptionCaption('HudBarScalePercent', 'Bottom panel scale: <Value>%', 'Масштаб нижней панели: <Value>%'),
+          False
+      );
+  AddOptionSlider(ValueLabel, MinHudBarScalePercent, MaxHudBarScalePercent, HudBarScalePercent, 5, FormatInteger);
   AddOptionLabel(
       'SpacePinchZoom',
       OptionCaption('SpacePinchZoom', 'Pinch to zoom in space', 'Масштабирование двумя пальцами'),
@@ -1928,6 +1935,11 @@ begin
   UserSettingsConfig.SetOrAddParam('ViewFollowShip', BoolToWideString(ViewFollowShip));
   SpaceZoomPercent := GetOptionValue('SpaceZoomPercent');
   UserSettingsConfig.SetOrAddParam('SpaceZoomPercent', WideString(IntToStr(SpaceZoomPercent)));
+  Index := GetOptionValue('HudBarScalePercent');
+  if Index <> HudBarScalePercent then
+    RestartNeeded := True;
+  HudBarScalePercent := Index;
+  UserSettingsConfig.SetOrAddParam('HudBarScalePercent', WideString(IntToStr(HudBarScalePercent)));
   SpacePinchZoom := Boolean(GetOptionValue('SpacePinchZoom'));
   UserSettingsConfig.SetOrAddParam('SpacePinchZoom', BoolToWideString(SpacePinchZoom));
   ViewPathLength := Boolean(GetOptionValue('ViewPathLength'));

@@ -310,6 +310,28 @@ end;
 procedure TfPanelMain.FinalizeLayout;
 var
   Delta: TPoint;
+  ScaleFactor: Single;
+
+  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
+  var
+    AbsolutePosition, ParentPosition: TPoint;
+    NewPosition: TPoint;
+  begin
+    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+      Exit;
+    // Preserve the control's original bottom-center while its artwork,
+    // descendants and hit-test coordinates receive the additional scale.
+    AbsolutePosition := Control.AbsolutePosition;
+    ParentPosition := Control.Parent.AbsolutePosition;
+    Control.DisplayScale := Control.DisplayScale * ExtraScale;
+    NewPosition := Classes.Point(
+        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
+            - ParentPosition.X - Control.ClientSize.X div 2,
+        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
+            - ParentPosition.Y - Control.ClientSize.Y
+    );
+    Control.SetPosition(NewPosition);
+  end;
 
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
   var
@@ -325,14 +347,24 @@ var
       Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
     else
       Control.SetPosition(Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + Delta.Y));
+    ApplyScaleAroundBottomCenter(Control, ScaleFactor);
   end;
 
 begin
-  if Panel.DisplayScale = 1 then
-    Exit;
+  ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
   Screen.RootUiObject.UpdateAbsolutePosition;
-  Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
+  if Panel.DisplayScale <> 1 then
+  begin
+    Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
+    Screen.RootUiObject.UpdateAbsolutePosition;
+  end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
+
+  // The main bottom bar is a shared parent of the ship, galaxy, quest,
+  // end-turn and menu controls. Scaling this one subtree also scales their
+  // artwork, captions, spacing and touch hitboxes without rebuilding assets.
+  ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
+
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
   AlignBarPart('PanelRuins', True);
@@ -341,11 +373,13 @@ begin
   AlignBarPart('ADD_Space', True);
   AlignBarPart('ADD_Money', True);
   AlignBarPart('GS_Help', False);
+  Screen.RootUiObject.UpdateAbsolutePosition;
 end;
 
 function TfPanelMain.ContentLayoutHeight: Integer;
 begin
-  Result := GameScreenHeight - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale - 1));
+  Result := GameScreenHeight
+      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * HudBarScalePercent / 100.0 - 1));
 end;
 
 function TfPanelMain.ContentBounds: TRect;

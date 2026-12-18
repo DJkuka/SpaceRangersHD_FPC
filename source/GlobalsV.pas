@@ -19,6 +19,10 @@ const
 
   MaxSpaceZoomPercent = 200;
 
+  MinHudBarScalePercent = 100;
+
+  MaxHudBarScalePercent = 175;
+
 type
 
   TSpaceImageTemplate = record
@@ -192,6 +196,8 @@ var
   ScrollSense: Integer = 1;
 
   SpaceZoomPercent: Integer = 100;
+
+  HudBarScalePercent: Integer = 100;
 
   SpacePinchZoom: Boolean = True;
 
