@@ -365,6 +365,23 @@ begin
   // artwork, captions, spacing and touch hitboxes without rebuilding assets.
   ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
 
+  // The message mirror is created beside the original message strip. If its
+  // parent happens to be inside the scaled bar subtree, cancel only the extra
+  // bar scale so the separate mirror keeps its own configured dimensions.
+  if MessageMirrorPanel <> nil then
+  begin
+    Control := MessageMirrorPanel;
+    while Control <> nil do
+    begin
+      if Control = ShipButton.Parent then
+      begin
+        MessageMirrorPanel.DisplayScale := 1 / ScaleFactor;
+        Break;
+      end;
+      Control := Control.Parent;
+    end;
+  end;
+
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
   AlignBarPart('PanelRuins', True);
