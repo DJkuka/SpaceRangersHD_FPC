@@ -280,8 +280,15 @@ begin
 end;
 
 procedure TfPanelMain.FinalizeLayout;
+const
+  // First conservative pass: enlarge the existing shared icon bar without
+  // changing individual image sizes or rebuilding its hit-test geometry.
+  MobileBarScale = 1.12;
 var
   Delta: TPoint;
+  BarPanel: TObjectGI;
+  BarScale: Single;
+  BarPosition: TPoint;
 
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
   var
@@ -305,6 +312,25 @@ begin
   Screen.RootUiObject.UpdateAbsolutePosition;
   Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
+
+  // Scale the original bar subtree as one unit. Its background is explicitly
+  // counter-scaled so the stretched strip remains the same size; message
+  // notifications/help stay outside this transform and retain their behavior.
+  BarPanel := ShipButton.Parent;
+  if (BarPanel <> nil) and (BarPanel.Parent <> nil) then
+  begin
+    BarScale := MobileBarScale;
+    BarPanel.DisplayScale := BarScale;
+    BackgroundImage.DisplayScale := 1 / BarScale;
+
+    // DisplayScale is applied around the logical screen origin. Move the bar
+    // upward by the exact amount needed to keep its lower edge on-screen.
+    BarPosition := BarPanel.LocalPosition;
+    BarPosition.Y := Round(GameScreenHeight / (Panel.DisplayScale * BarScale))
+        - BarPanel.ClientSize.Y - BarPanel.Parent.AbsolutePosition.Y;
+    BarPanel.SetPosition(BarPosition);
+  end;
+
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
   AlignBarPart('PanelRuins', True);
