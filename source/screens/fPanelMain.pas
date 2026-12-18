@@ -311,6 +311,7 @@ procedure TfPanelMain.FinalizeLayout;
 var
   Delta: TPoint;
   ScaleFactor: Single;
+  Control: TObjectGI;
 
   procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
   var
