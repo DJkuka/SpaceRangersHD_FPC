@@ -311,27 +311,55 @@ procedure TfPanelMain.FinalizeLayout;
 var
   Delta: TPoint;
   ScaleFactor: Single;
-  procedure ApplyScaleAroundBottomEdge(Control: TObjectGI; ExtraScale: Single; RightAligned: Boolean);
+
+  procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
   var
-    AbsolutePosition, ParentPosition: TPoint;
-    NewPosition: TPoint;
+    OldAbsolute, ParentAbsolute, NewPosition: TPoint;
+    AnchorX, AnchorY: Integer;
   begin
-    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) then
       Exit;
-    // Keep the selected outer edge fixed. The left and right button groups
-    // grow inward, leaving the empty middle of the original bar untouched.
-    AbsolutePosition := Control.AbsolutePosition;
-    ParentPosition := Control.Parent.AbsolutePosition;
-    Control.DisplayScale := Control.DisplayScale * ExtraScale;
-    if RightAligned then
-      NewPosition.X := Round((AbsolutePosition.X + Control.ClientSize.X) / ExtraScale)
-          - ParentPosition.X - Control.ClientSize.X
+    // Keep the left or right edge of the group fixed. Every child receives
+    // the same affine transform, so gaps between buttons and labels scale too.
+    OldAbsolute := Control.AbsolutePosition;
+    ParentAbsolute := Container.AbsolutePosition;
+    if AnchorRight then
+      AnchorX := ParentAbsolute.X + Container.ClientSize.X
     else
-      NewPosition.X := Round(AbsolutePosition.X / ExtraScale) - ParentPosition.X;
-    // The bottom edge remains fixed so the enlarged controls grow upward.
-    NewPosition.Y := Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
-        - ParentPosition.Y - Control.ClientSize.Y;
+      AnchorX := ParentAbsolute.X;
+    AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
+
+    if AnchorRight then
+      NewPosition.X := AnchorX - Round((AnchorX - OldAbsolute.X) * ScaleFactor) - ParentAbsolute.X
+    else
+      NewPosition.X := AnchorX + Round((OldAbsolute.X - AnchorX) * ScaleFactor) - ParentAbsolute.X;
+    NewPosition.Y := AnchorY - Round((AnchorY - OldAbsolute.Y) * ScaleFactor) - ParentAbsolute.Y;
+
+    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
     Control.SetPosition(NewPosition);
+  end;
+
+  procedure ScaleBarChildren(Container: TObjectGI);
+  var
+    Child, NextChild: TObjectGI;
+    UseRightAnchor: Boolean;
+  begin
+    if Container = nil then
+      Exit;
+    Child := Container.FirstChild;
+    while Child <> nil do
+    begin
+      NextChild := Child.NextSibling;
+      // The full-width background must remain stretched to the viewport;
+      // scaling it as one image would push both decorative ends off-screen.
+      if (Child.ControlName <> 'PM_ImageBG') and (Child.ControlName <> 'PM_Help') then
+      begin
+        UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
+            >= (Container.ClientSize.X div 2);
+        ScaleChildFromEdge(Child, Container, UseRightAnchor);
+      end;
+      Child := NextChild;
+    end;
   end;
 
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
@@ -341,14 +369,11 @@ var
     Control := Screen.FindControlByPath(Name);
     if Control = nil then
       Exit;
-    // Planet/station navigation and transaction labels are siblings of the
-    // common bar in the original layouts. Keep their depth and callbacks.
-    Control.DisplayScale := Panel.DisplayScale;
+    Control.DisplayScale := Panel.DisplayScale * ScaleFactor;
     if RightAligned then
       Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
     else
       Control.SetPosition(Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + Delta.Y));
-    ApplyScaleAroundBottomEdge(Control, ScaleFactor, RightAligned);
   end;
 
 begin
@@ -361,14 +386,14 @@ begin
   end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
-  // Scale the actual edge buttons individually instead of enlarging the
-  // full-width bar container. Left and right groups grow inward from the
-  // screen edges; the unused middle area and the mirror panel stay unchanged.
-  ApplyScaleAroundBottomEdge(ShipButton, ScaleFactor, False);
-  ApplyScaleAroundBottomEdge(GalaxyButton, ScaleFactor, False);
-  ApplyScaleAroundBottomEdge(QuestButton, ScaleFactor, False);
-  ApplyScaleAroundBottomEdge(EndTurnButton, ScaleFactor, True);
-  ApplyScaleAroundBottomEdge(MenuButton, ScaleFactor, True);
+  // Transform all children of the common bottom-bar container as two groups.
+  // This keeps button spacing and associated indicators in proportion rather
+  // than enlarging individual buttons into their neighbours.
+  ScaleBarChildren(ShipButton.Parent);
+
+  // The message-icon strip is a separate full-width panel. Its contents are
+  // left-anchored and scaled independently; the strip itself keeps its width.
+  ScaleBarChildren(MessagePanel);
 
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
