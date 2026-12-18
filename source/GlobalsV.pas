@@ -197,7 +197,7 @@ var
 
   SpaceZoomPercent: Integer = 100;
 
-  HudBarScalePercent: Integer = 100;
+  HudBarScalePercent: Integer = 150;
 
   SpacePinchZoom: Boolean = True;
 
