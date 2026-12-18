@@ -1316,14 +1316,20 @@ var
   PanelMaxWidth: Integer;
 
   procedure PrepareScaledState(Image: TImageGI; SourceSize: TPoint; Scale: Single);
+  var
+    ScaledSize: TPoint;
   begin
     if Image = nil then
       Exit;
-    // Scale the existing GI child through the UI transform instead of
-    // replacing it with a temporary GraphBuf and a second resource load.
-    // This preserves the original cached image and its ownership tree.
-    Image.SetSize(SourceSize);
-    Image.DisplayScale := Scale;
+    // Resize the existing image control itself. DisplayScale transforms the
+    // absolute coordinates and clipping of the entire child tree, which can
+    // move an icon away from its button at non-100% scales.
+    ScaledSize := Classes.Point(
+        Max(1, Round(SourceSize.X * Scale)),
+        Max(1, Round(SourceSize.Y * Scale))
+    );
+    Image.DisplayScale := 1;
+    Image.SetSize(ScaledSize);
     Image.SetPosition(Classes.Point(0, 0));
   end;
 
