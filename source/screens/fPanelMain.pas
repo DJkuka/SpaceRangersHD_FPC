@@ -312,7 +312,6 @@ end;
 
 procedure TfPanelMain.FinalizeLayout;
 var
-  Delta: TPoint;
   ScaleFactor: Single;
 
   procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
@@ -372,13 +371,12 @@ var
     Control: TObjectGI;
   begin
     Control := Screen.FindControlByPath(Name);
-    if Control = nil then
+    if (Control = nil) or (Control.Parent = nil) then
       Exit;
-    Control.DisplayScale := Panel.DisplayScale * ScaleFactor;
-    if RightAligned then
-      Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
-    else
-      Control.SetPosition(Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + Delta.Y));
+    // The parent already contributes Panel.DisplayScale to GetDisplayScale.
+    // Apply only the additional HUD factor, and anchor the control to its own
+    // parent's edge using the same absolute-coordinate transform as the bar.
+    ScaleChildFromEdge(Control, Control.Parent, RightAligned);
   end;
 
 begin
@@ -389,7 +387,6 @@ begin
     Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
     Screen.RootUiObject.UpdateAbsolutePosition;
   end;
-  Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
   // Transform all children of the common bottom-bar container as two groups.
   // This keeps button spacing and associated indicators in proportion rather
