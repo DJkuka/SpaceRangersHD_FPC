@@ -1007,7 +1007,7 @@ begin
             MinSpaceZoomPercent,
             MaxSpaceZoomPercent
         );
-  HudBarScalePercent := 150;
+  HudBarScalePercent := 100;
   if UserSettingsConfig.CountParamsByPath('HudBarScalePercent') > 0 then
     HudBarScalePercent :=
         EnsureRange(
