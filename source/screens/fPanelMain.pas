@@ -346,15 +346,28 @@ begin
       Classes.Point(BarContainer.LocalPosition.X, BarContainer.LocalPosition.Y + DeltaY)
   );
 
-  // The full-width background and help strip must keep their original size.
-  // Cancel the container scale for these two children and compensate for its
-  // vertical movement. All other children inherit the container scale.
+  // Keep the background viewport-wide while allowing it to grow vertically.
+  // The help strip stays at its original size and position. All other children
+  // inherit the common container scale.
   Child := BarContainer.FirstChild;
   while Child <> nil do
   begin
     NextChild := Child.NextSibling;
-    if (Child.ControlName = 'PM_ImageBG') or (Child.ControlName = 'PM_Help') then
+    if Child.ControlName = 'PM_ImageBG' then
     begin
+      // Keep the background exactly viewport-wide while letting it grow
+      // upward with the scaled bar.
+      DeltaX := Round(AnchorLeft * (1 / ScaleFactor - 1));
+      Child.SetPosition(
+          Classes.Point(Child.LocalPosition.X + DeltaX, Child.LocalPosition.Y)
+      );
+      Child.SetSize(
+          Classes.Point(Round(Child.ClientSize.X / ScaleFactor), Child.ClientSize.Y)
+      );
+    end
+    else if Child.ControlName = 'PM_Help' then
+    begin
+      // Help text is not part of the enlarged status bar.
       Child.DisplayScale := Child.DisplayScale / ScaleFactor;
       Child.SetPosition(
           Classes.Point(Child.LocalPosition.X, Child.LocalPosition.Y - DeltaY)
