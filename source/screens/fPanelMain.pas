@@ -327,11 +327,11 @@ var
     // DisplayScale transforms drawing and input coordinates about the screen
     // origin, not about the control's own origin. Compensate the logical
     // position so the selected outer edge stays fixed after scaling.
-    NewPosition.X := OldAbsolute.X
-        + Round(AnchorX * (1 / ScaleFactor - 1))
+    NewPosition.X := AnchorX
+        + Round((OldAbsolute.X - AnchorX) / ScaleFactor)
         - ParentAbsolute.X;
-    NewPosition.Y := OldAbsolute.Y
-        + Round(AnchorY * (1 / ScaleFactor - 1))
+    NewPosition.Y := AnchorY
+        + Round((OldAbsolute.Y - AnchorY) / ScaleFactor)
         - ParentAbsolute.Y;
 
     Control.DisplayScale := Control.DisplayScale * ScaleFactor;
