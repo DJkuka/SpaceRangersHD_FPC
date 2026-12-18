@@ -168,6 +168,9 @@ uses
   aEFilm,
   aShip;
 
+const
+  HudBarScaleFactor = 1.15;
+
 constructor TfPanelMain.Create;
 begin
   inherited Create;
@@ -296,11 +299,70 @@ begin
   Self.Screen.SetHelpCallback(ShowControlHelp);
   CurrentDateColor := GetStyleColorGI('PanelMain.TextColor', 200, 240, 255);
   AdvancingDateColor := GetStyleColorGI('PanelMain.DateTransitionColor', 6, 166, 198);
+  // Run after the stock responsive layout has finished positioning controls.
+  FinalizeLayout;
 end;
 
 procedure TfPanelMain.FinalizeLayout;
 var
   Delta: TPoint;
+  ScaleFactor: Single;
+
+  procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
+  var
+    OldAbsolute, ParentAbsolute, NewPosition: TPoint;
+    AnchorX, AnchorY: Integer;
+  begin
+    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) then
+      Exit;
+
+    OldAbsolute := Control.AbsolutePosition;
+    ParentAbsolute := Container.AbsolutePosition;
+    if AnchorRight then
+      AnchorX := ParentAbsolute.X + Container.ClientSize.X
+    else
+      AnchorX := ParentAbsolute.X;
+    AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
+
+    // DisplayScale transforms drawing and input coordinates about the screen
+    // origin, not about the control's own origin. Compensate the logical
+    // position so the selected outer edge stays fixed after scaling.
+    NewPosition.X := OldAbsolute.X
+        + Round(AnchorX * (1 / ScaleFactor - 1))
+        - ParentAbsolute.X;
+    NewPosition.Y := OldAbsolute.Y
+        + Round(AnchorY * (1 / ScaleFactor - 1))
+        - ParentAbsolute.Y;
+
+    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
+    Control.SetPosition(NewPosition);
+  end;
+
+  procedure ScaleBarChildren(Container: TObjectGI);
+  var
+    Child, NextChild: TObjectGI;
+    UseRightAnchor: Boolean;
+  begin
+    if Container = nil then
+      Exit;
+    Child := Container.FirstChild;
+    while Child <> nil do
+    begin
+      NextChild := Child.NextSibling;
+      // Keep the background, message strip, notifications and help text
+      // outside the enlarged transform. The message mirror is not modified.
+      if (Child.ControlName <> 'PM_ImageBG')
+          and (Child.ControlName <> 'PM_PanelMsg')
+          and (Child.ControlName <> 'PM_WinMsg')
+          and (Child.ControlName <> 'PM_Help') then
+      begin
+        UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
+            >= (Container.ClientSize.X div 2);
+        ScaleChildFromEdge(Child, Container, UseRightAnchor);
+      end;
+      Child := NextChild;
+    end;
+  end;
 
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
   var
@@ -309,8 +371,6 @@ var
     Control := Screen.FindControlByPath(Name);
     if Control = nil then
       Exit;
-    // Planet/station navigation and transaction labels are siblings of the
-    // common bar in the original layouts. Keep their depth and callbacks.
     Control.DisplayScale := Panel.DisplayScale;
     if RightAligned then
       Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
@@ -319,11 +379,20 @@ var
   end;
 
 begin
-  if Panel.DisplayScale = 1 then
-    Exit;
+  ScaleFactor := HudBarScaleFactor;
   Screen.RootUiObject.UpdateAbsolutePosition;
-  Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
+  if Panel.DisplayScale <> 1 then
+  begin
+    Panel.SetPosition(Classes.Point(-Panel.Parent.AbsolutePosition.X, -Panel.Parent.AbsolutePosition.Y));
+    Screen.RootUiObject.UpdateAbsolutePosition;
+  end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
+
+  // The shared original bar is divided into left- and right-anchored child
+  // groups. Scaling each child subtree and its position also scales the gaps
+  // within each group, while the unused center contracts naturally.
+  ScaleBarChildren(ShipButton.Parent);
+
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
   AlignBarPart('PanelRuins', True);
@@ -332,11 +401,13 @@ begin
   AlignBarPart('ADD_Space', True);
   AlignBarPart('ADD_Money', True);
   AlignBarPart('GS_Help', False);
+  Screen.RootUiObject.UpdateAbsolutePosition;
 end;
 
 function TfPanelMain.ContentLayoutHeight: Integer;
 begin
-  Result := GameScreenHeight - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale - 1));
+  Result := GameScreenHeight
+      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * HudBarScaleFactor - 1));
 end;
 
 function TfPanelMain.ContentBounds: TRect;
