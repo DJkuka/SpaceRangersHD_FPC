@@ -191,7 +191,7 @@ begin
   MessageMirrorScaleDownButton := nil;
   MessageMirrorScaleUpButton := nil;
   MessageMirrorIconSpacer := nil;
-  MessageMirrorScalePercent := 175;
+  MessageMirrorScalePercent := 125;
   AuxiliaryItems := TList.Create;
 end;
 
@@ -1178,7 +1178,9 @@ begin
   MessageMirrorFrame.PositionModeW := False;
   MessageMirrorFrame.HitTestDisabled := True;
   MessageMirrorFrame.MouseBlocking := False;
-  MessageMirrorFrame.SetDepth(-100);
+  // Higher depth is drawn earlier in this UI tree; keep the background
+  // behind the labels and icon buttons instead of covering them.
+  MessageMirrorFrame.SetDepth(1E30);
   FrameColor := CurrentPixelFormat.PackRgbBytes(110, 145, 178);
   FillColor := CurrentPixelFormat.PackRgbBytes(16, 25, 37);
   MessageMirrorFrame.SetColor(FrameColor);
@@ -1294,7 +1296,8 @@ begin
   if MessageMirrorPanel <> nil then
     MessageMirrorPanel.SetPosition(
         Classes.Point(
-            MessagePanel.LocalPosition.X,
+            MessagePanel.LocalPosition.X
+                + (MessagePanel.ClientSize.X - MessageMirrorPanel.ClientSize.X) div 2,
             Max(0, MessagePanel.LocalPosition.Y - MessageMirrorPanel.ClientSize.Y - 8)
         )
     );
@@ -1310,6 +1313,7 @@ var
   X, Count, MirrorHeight, MaxIconHeight, Gap, Padding, TitleHeight: Integer;
   ScaleControlSize, ScaleLabelWidth, ControlsWidth, IconTop: Integer;
   ScaleFactor: Single;
+  PanelMaxWidth: Integer;
 
   procedure PrepareScaledState(Image: TImageGI; SourceSize: TPoint; Scale: Single);
   begin
@@ -1394,10 +1398,21 @@ begin
     MirrorHeight := Padding + TitleHeight + MaxIconHeight + Padding;
     if Count = 0 then
       MirrorHeight := Padding + TitleHeight + Padding;
-    PanelSize := Classes.Point(MessagePanel.ClientSize.X, MirrorHeight);
+    // Keep the mirror compact. If the icon row is longer than the viewport,
+    // the existing horizontal scrollbar provides access to the remaining icons.
+    PanelMaxWidth := Max(1, Min(MessagePanel.ClientSize.X,
+        Max(220, MessagePanel.ClientSize.X div 2)));
+    PanelSize := Classes.Point(
+        Min(PanelMaxWidth, Max(220, X + ControlsWidth + Padding)),
+        MirrorHeight
+    );
     MessageMirrorPanel.SetSize(PanelSize);
     MessageMirrorPanel.SetPosition(
-        Classes.Point(MessagePanel.LocalPosition.X, Max(0, MessagePanel.LocalPosition.Y - MirrorHeight - 8))
+        Classes.Point(
+            MessagePanel.LocalPosition.X
+                + (MessagePanel.ClientSize.X - PanelSize.X) div 2,
+            Max(0, MessagePanel.LocalPosition.Y - MirrorHeight - 8)
+        )
     );
 
     MessageMirrorFrame.SetPosition(Classes.Point(0, 0));
