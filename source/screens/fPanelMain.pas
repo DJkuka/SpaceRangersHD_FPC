@@ -1293,12 +1293,14 @@ end;
 
 procedure TfPanelMain.UpdateMessageMirrorPosition;
 begin
+  // Keep the mirror above the original message strip's resting position.
+  // The original strip temporarily slides down to make room for HUD help text.
   if MessageMirrorPanel <> nil then
     MessageMirrorPanel.SetPosition(
         Classes.Point(
             MessagePanel.LocalPosition.X
                 + (MessagePanel.ClientSize.X - MessageMirrorPanel.ClientSize.X) div 2,
-            Max(0, MessagePanel.LocalPosition.Y - MessageMirrorPanel.ClientSize.Y - 8)
+            Max(0, MessagePanelRestTop - MessageMirrorPanel.ClientSize.Y - 8)
         )
     );
 end;
@@ -1417,7 +1419,7 @@ begin
         Classes.Point(
             MessagePanel.LocalPosition.X
                 + (MessagePanel.ClientSize.X - PanelSize.X) div 2,
-            Max(0, MessagePanel.LocalPosition.Y - MirrorHeight - 8)
+            Max(0, MessagePanelRestTop - MirrorHeight - 8)
         )
     );
 
