@@ -336,51 +336,6 @@ var
     Control.SetPosition(NewPosition);
   end;
 
-  procedure ScaleChildFromEdge(Control, Container: TObjectGI; AnchorRight: Boolean);
-  var
-    OldAbsolute, ParentAbsolute, NewPosition: TPoint;
-    AnchorX, AnchorY: Integer;
-  begin
-    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) then
-      Exit;
-    OldAbsolute := Control.AbsolutePosition;
-    ParentAbsolute := Container.AbsolutePosition;
-    if AnchorRight then
-      AnchorX := ParentAbsolute.X + Container.ClientSize.X
-    else
-      AnchorX := ParentAbsolute.X;
-    AnchorY := ParentAbsolute.Y + Container.ClientSize.Y;
-    if AnchorRight then
-      NewPosition.X := AnchorX - Round((AnchorX - OldAbsolute.X) * ScaleFactor) - ParentAbsolute.X
-    else
-      NewPosition.X := AnchorX + Round((OldAbsolute.X - AnchorX) * ScaleFactor) - ParentAbsolute.X;
-    NewPosition.Y := AnchorY - Round((AnchorY - OldAbsolute.Y) * ScaleFactor) - ParentAbsolute.Y;
-    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
-    Control.SetPosition(NewPosition);
-  end;
-
-  procedure ScaleBarChildren(Container: TObjectGI);
-  var
-    Child, NextChild: TObjectGI;
-    UseRightAnchor: Boolean;
-  begin
-    if Container = nil then
-      Exit;
-    Child := Container.FirstChild;
-    while Child <> nil do
-    begin
-      NextChild := Child.NextSibling;
-      // Keep the full-width background and help strip at their responsive size.
-      if (Child.ControlName <> 'PM_ImageBG') and (Child.ControlName <> 'PM_Help') then
-      begin
-        UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
-            >= (Container.ClientSize.X div 2);
-        ScaleChildFromEdge(Child, Container, UseRightAnchor);
-      end;
-      Child := NextChild;
-    end;
-  end;
-
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
   var
     Control: TObjectGI;
@@ -413,9 +368,7 @@ begin
   // artwork, captions, spacing and touch hitboxes without rebuilding assets.
   ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
 
-  // The message icon strip is a separate full-width sibling panel.
-  // Scale its icon children while leaving the strip's background/width intact.
-  ScaleBarChildren(MessagePanel);
+  // Message icons are created dynamically; scale them in RebuildMessageButtons.
 
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
@@ -1114,9 +1067,13 @@ var
   Panel: TPanelGI;
   MessageEntry: TMessagePlayer;
   Button: TGraphButtonGI;
-  Count, MaxCount, X: Integer;
+  Child, NextChild: TObjectGI;
+  Count, MaxCount, X, NewX, NewY: Integer;
+  ScaleFactor: Single;
+  UseRightAnchor: Boolean;
 begin
   ClearMessageButtons;
+  Panel := nil;
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
@@ -1185,6 +1142,32 @@ begin
     if not SkipLock then
       PersistentPlayerMessageLock.Leave;
   end;
+
+  // MessagePanel is empty during FinalizeLayout: its pictogram buttons are
+  // created here, and rebuilt whenever the message list changes. Scale each
+  // freshly created child once, using the same edge anchors as the HUD strip.
+  if (Panel <> nil) and (Panel.FirstChild <> nil) then
+  begin
+    ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+    Child := Panel.FirstChild;
+    while Child <> nil do
+    begin
+      NextChild := Child.NextSibling;
+      UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
+          >= (Panel.ClientSize.X div 2);
+      if UseRightAnchor then
+        NewX := Panel.ClientSize.X - Round((Panel.ClientSize.X - Child.LocalPosition.X) * ScaleFactor)
+      else
+        NewX := Round(Child.LocalPosition.X * ScaleFactor);
+      NewY := Panel.ClientSize.Y - Round((Panel.ClientSize.Y - Child.LocalPosition.Y) * ScaleFactor);
+      Child.DisplayScale := Child.DisplayScale * ScaleFactor;
+      Child.SetPosition(Classes.Point(NewX, NewY));
+      Child := NextChild;
+    end;
+    Screen.RootUiObject.UpdateAbsolutePosition;
+    Screen.RootUiObject.UpdateSubtreeHitBounds;
+  end;
+
   RebuildMessageMirror(SkipLock);
   PlayUnreadMessageSounds;
   SlideMessagesIn;
