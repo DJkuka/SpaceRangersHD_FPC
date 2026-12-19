@@ -1067,11 +1067,9 @@ var
   Panel: TPanelGI;
   MessageEntry: TMessagePlayer;
   Button: TGraphButtonGI;
-  Child, NextChild: TObjectGI;
-  Count, MaxCount, X, NewX, NewY: Integer;
+  Count, MaxCount, X, ButtonWidth, ButtonHeight: Integer;
   ScaleFactor: Single;
-  UseRightAnchor: Boolean;
-  AnchorAbsolute: TPoint;
+  BaseSize: TPoint;
 begin
   ClearMessageButtons;
   Panel := nil;
@@ -1132,9 +1130,18 @@ begin
       Button.SetImageNormalActivePath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetActiveImageName);
       Button.SetImageDownPath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetPressedImageName);
       Button.HitKind := gbhRect;
-      Button.SetSize(Button.GetMaxStateImageSize);
+      // Resize the actual button geometry, not only DisplayScale. SetSize
+      // updates every state image to the same dimensions and HitTestBounds
+      // is rebuilt from the new button size, so artwork and touch area grow
+      // together. Buttons are recreated on every rebuild, so this is applied
+      // exactly once per instance.
+      ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+      BaseSize := Button.GetMaxStateImageSize;
+      ButtonWidth := Max(1, Round(BaseSize.X * ScaleFactor));
+      ButtonHeight := Max(1, Round(BaseSize.Y * ScaleFactor));
+      Button.SetSize(Classes.Point(ButtonWidth, ButtonHeight));
       Button.SetPosition(Classes.Point(X, Panel.ClientSize.Y div 2 - Button.ClientSize.Y div 2));
-      X := X + Button.ClientSize.X + 2;
+      X := X + Button.ClientSize.X + Max(2, Round(2 * ScaleFactor));
       Button.UpdateStateImagePlacement;
       Button.UpdateStateVisuals;
       MessageEntry := MessageEntry.Next;
@@ -1142,36 +1149,6 @@ begin
   finally
     if not SkipLock then
       PersistentPlayerMessageLock.Leave;
-  end;
-
-  // MessagePanel is empty during FinalizeLayout: its pictogram buttons are
-  // created here, and rebuilt whenever the message list changes. Scale each
-  // freshly created child once, using the same edge anchors as the HUD strip.
-  if (Panel <> nil) and (Panel.FirstChild <> nil) then
-  begin
-    ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
-    Child := Panel.FirstChild;
-    while Child <> nil do
-    begin
-      NextChild := Child.NextSibling;
-      UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
-          >= (Panel.ClientSize.X div 2);
-      if UseRightAnchor then
-        AnchorAbsolute.X := Panel.AbsolutePosition.X + Panel.ClientSize.X
-      else
-        AnchorAbsolute.X := Panel.AbsolutePosition.X;
-      // Pin every icon to its nearest horizontal edge and to the panel bottom.
-      // The renderer scales absolute positions from (0, 0), so compensate
-      // using the absolute anchor rather than scaling local child coordinates.
-      AnchorAbsolute.Y := Panel.AbsolutePosition.Y + Panel.ClientSize.Y;
-      NewX := Child.LocalPosition.X + Round(AnchorAbsolute.X * (1 / ScaleFactor - 1));
-      NewY := Child.LocalPosition.Y + Round(AnchorAbsolute.Y * (1 / ScaleFactor - 1));
-      Child.DisplayScale := Child.DisplayScale * ScaleFactor;
-      Child.SetPosition(Classes.Point(NewX, NewY));
-      Child := NextChild;
-    end;
-    Screen.RootUiObject.UpdateAbsolutePosition;
-    Screen.RootUiObject.UpdateSubtreeHitBounds;
   end;
 
   RebuildMessageMirror(SkipLock);
