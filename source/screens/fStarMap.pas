@@ -541,15 +541,25 @@ var
   procedure ScalePanelSpaceChild(Control, Container: TObjectGI; AnchorX, AnchorY: Integer);
   var
     NewPosition: TPoint;
+    AnchorAbsolute: TPoint;
+    PositionOffset: TPoint;
   begin
     if (Control = nil) or (Container = nil) or (Control.Parent <> Container) or (ScaleFactor = 1) then
       Exit;
-    // Scale the two halves away from their shared seam in PanelSpace:
-    // the four-button side grows right from X=315, while PS_Up grows left
-    // from its right edge at X=327. Both keep the common bottom at Y=63.
+    // DrawControl scales absolute screen coordinates from (0, 0). Compensate
+    // in the child's logical position so the requested absolute anchor stays
+    // fixed while the four-button side grows right and PS_Up grows left.
+    AnchorAbsolute := Classes.Point(
+        Container.AbsolutePosition.X + AnchorX,
+        Container.AbsolutePosition.Y + AnchorY
+    );
+    PositionOffset := Classes.Point(
+        Round(AnchorAbsolute.X * (1 / ScaleFactor - 1)),
+        Round(AnchorAbsolute.Y * (1 / ScaleFactor - 1))
+    );
     NewPosition := Classes.Point(
-        AnchorX + Round((Control.LocalPosition.X - AnchorX) * ScaleFactor),
-        AnchorY + Round((Control.LocalPosition.Y - AnchorY) * ScaleFactor)
+        Control.LocalPosition.X + PositionOffset.X,
+        Control.LocalPosition.Y + PositionOffset.Y
     );
     Control.DisplayScale := Control.DisplayScale * ScaleFactor;
     Control.SetPosition(NewPosition);
