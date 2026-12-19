@@ -315,25 +315,70 @@ var
   Delta: TPoint;
   ScaleFactor: Single;
 
-  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
+  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI);
   var
-    AbsolutePosition, ParentPosition: TPoint;
-    NewPosition: TPoint;
+    AbsolutePosition, ScreenPosition: TPoint;
+    OldScale, NewScale: Single;
   begin
-    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+    if (Control = nil) or (Control.Parent = nil) or (ScaleFactor = 1) then
       Exit;
-    // Preserve the control's original bottom-center while its artwork,
-    // descendants and hit-test coordinates receive the additional scale.
     AbsolutePosition := Control.AbsolutePosition;
-    ParentPosition := Control.Parent.AbsolutePosition;
-    Control.DisplayScale := Control.DisplayScale * ExtraScale;
-    NewPosition := Classes.Point(
-        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
-            - ParentPosition.X - Control.ClientSize.X div 2,
-        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
-            - ParentPosition.Y - Control.ClientSize.Y
+    OldScale := Control.GetDisplayScale;
+    NewScale := OldScale * ScaleFactor;
+    // PlaceControlAtScreen accounts for the complete inherited transform.
+    // Preserve the original bottom-centre in game-screen coordinates.
+    ScreenPosition := Classes.Point(
+        Round((AbsolutePosition.X + Control.ClientSize.X / 2) * OldScale
+            - Control.ClientSize.X / 2 * NewScale),
+        Round((AbsolutePosition.Y + Control.ClientSize.Y) * OldScale
+            - Control.ClientSize.Y * NewScale)
     );
-    Control.SetPosition(NewPosition);
+    PlaceControlAtScreen(Control, ScreenPosition, NewScale);
+  end;
+
+  procedure ScaleMainBarAndCompressMiddle(Control: TObjectGI);
+  var
+    Child, NextChild: TObjectGI;
+    AbsolutePosition, ScreenPosition: TPoint;
+    OriginalWidth, NewWidth, BarHeight, CutWidth: Integer;
+    OldScale, NewScale: Single;
+  begin
+    if (Control = nil) or (Control.Parent = nil) or (ScaleFactor = 1) then
+      Exit;
+    Screen.RootUiObject.UpdateAbsolutePosition;
+    AbsolutePosition := Control.AbsolutePosition;
+    OriginalWidth := Control.ClientSize.X;
+    BarHeight := Control.ClientSize.Y;
+    if OriginalWidth <= 0 then
+      Exit;
+
+    // The complete bar subtree grows by ScaleFactor. Reduce its logical width
+    // by the inverse factor and move only right-hand elements left by the
+    // removed middle width. The displayed outer width stays unchanged.
+    NewWidth := Max(1, Round(OriginalWidth / ScaleFactor));
+    CutWidth := OriginalWidth - NewWidth;
+    Child := Control.FirstChild;
+    while Child <> nil do
+    begin
+      NextChild := Child.NextSibling;
+      if Child.ControlName = 'PM_ImageBG' then
+        Child.SetSize(Classes.Point(NewWidth, Child.ClientSize.Y))
+      else if Child.ControlName = 'PM_Help' then
+        Child.SetSize(Classes.Point(NewWidth, Child.ClientSize.Y))
+      else if (Child.LocalPosition.X + Child.ClientSize.X div 2) >= (OriginalWidth div 2) then
+        Child.SetPosition(Classes.Point(Child.LocalPosition.X - CutWidth, Child.LocalPosition.Y));
+      Child := NextChild;
+    end;
+    Control.SetSize(Classes.Point(NewWidth, BarHeight));
+
+    OldScale := Control.GetDisplayScale;
+    NewScale := OldScale * ScaleFactor;
+    // Keep the left and bottom edges fixed after changing the inherited scale.
+    ScreenPosition := Classes.Point(
+        Round(AbsolutePosition.X * OldScale),
+        Round((AbsolutePosition.Y + BarHeight) * OldScale - BarHeight * NewScale)
+    );
+    PlaceControlAtScreen(Control, ScreenPosition, NewScale);
   end;
 
   procedure AlignBarPart(const Name: WideString; RightAligned: Boolean);
@@ -350,7 +395,7 @@ var
       Control.SetPosition(Classes.Point(Control.LocalPosition.X + Delta.X, Control.LocalPosition.Y + Delta.Y))
     else
       Control.SetPosition(Classes.Point(Control.LocalPosition.X, Control.LocalPosition.Y + Delta.Y));
-    ApplyScaleAroundBottomCenter(Control, ScaleFactor);
+    ApplyScaleAroundBottomCenter(Control);
   end;
 
 begin
@@ -363,13 +408,11 @@ begin
   end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
-  // The main bottom bar is a shared parent of the ship, galaxy, quest,
-  // end-turn and menu controls. Scaling this one subtree also scales their
-  // artwork, captions, spacing and touch hitboxes without rebuilding assets.
-  ApplyScaleAroundBottomCenter(ShipButton.Parent, ScaleFactor);
+  // Scale the artwork and controls while compressing the unused centre:
+  // left-side controls grow from the left edge; right-side controls grow inward.
+  ScaleMainBarAndCompressMiddle(ShipButton.Parent);
 
-  // Message icons are created dynamically; scale them in RebuildMessageButtons.
-
+  // Message icons are dynamic; their button subtrees are scaled when rebuilt.
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
   AlignBarPart('PanelRuins', True);
@@ -379,12 +422,12 @@ begin
   AlignBarPart('ADD_Money', True);
   AlignBarPart('GS_Help', False);
   Screen.RootUiObject.UpdateAbsolutePosition;
+  Screen.RootUiObject.UpdateSubtreeHitBounds;
 end;
 
 function TfPanelMain.ContentLayoutHeight: Integer;
 begin
-  Result := GameScreenHeight
-      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * HudBarScalePercent / 100.0 - 1));
+  Result := GameScreenHeight - Round(ShipButton.Parent.ClientSize.Y * (ShipButton.Parent.GetDisplayScale - 1));
 end;
 
 function TfPanelMain.ContentBounds: TRect;
@@ -1067,12 +1110,16 @@ var
   Panel: TPanelGI;
   MessageEntry: TMessagePlayer;
   Button: TGraphButtonGI;
-  Count, MaxCount, X, ButtonWidth, ButtonHeight: Integer;
-  ScaleFactor: Single;
-  BaseSize: TPoint;
+  Child, NextChild: TObjectGI;
+  Count, MaxCount, X: Integer;
+  PanelScale, ButtonScale, ScaleFactor: Single;
+  PanelLeft, PanelRight, PanelBottom: Integer;
+  ScreenPosition: TPoint;
+  UseRightAnchor: Boolean;
 begin
   ClearMessageButtons;
   Panel := nil;
+  ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
   if not SkipLock then
     PersistentPlayerMessageLock.Enter;
   try
@@ -1086,7 +1133,7 @@ begin
     Screen.GetByName('PM_WinMsg').SetActive(False);
     MessageEntry := LastPersistentPlayerMessage;
     Count := 0;
-    MaxCount := (Panel.ClientSize.X - 44) div 22;
+    MaxCount := (Panel.ClientSize.X - 44) div Max(1, Round(22 * ScaleFactor));
     while (MessageEntry <> nil) and (Count < MaxCount) do
     begin
       Inc(Count);
@@ -1130,18 +1177,9 @@ begin
       Button.SetImageNormalActivePath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetActiveImageName);
       Button.SetImageDownPath('GI,Bm.MsgPlayer.' + GiResourceSuffix + MessageEntry.GetPressedImageName);
       Button.HitKind := gbhRect;
-      // Resize the actual button geometry, not only DisplayScale. SetSize
-      // updates every state image to the same dimensions and HitTestBounds
-      // is rebuilt from the new button size, so artwork and touch area grow
-      // together. Buttons are recreated on every rebuild, so this is applied
-      // exactly once per instance.
-      ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
-      BaseSize := Button.GetMaxStateImageSize;
-      ButtonWidth := Max(1, Round(BaseSize.X * ScaleFactor));
-      ButtonHeight := Max(1, Round(BaseSize.Y * ScaleFactor));
-      Button.SetSize(Classes.Point(ButtonWidth, ButtonHeight));
+      Button.SetSize(Button.GetMaxStateImageSize);
       Button.SetPosition(Classes.Point(X, Panel.ClientSize.Y div 2 - Button.ClientSize.Y div 2));
-      X := X + Button.ClientSize.X + Max(2, Round(2 * ScaleFactor));
+      X := X + Button.ClientSize.X + 2;
       Button.UpdateStateImagePlacement;
       Button.UpdateStateVisuals;
       MessageEntry := MessageEntry.Next;
@@ -1149,6 +1187,35 @@ begin
   finally
     if not SkipLock then
       PersistentPlayerMessageLock.Leave;
+  end;
+
+  // Scale each dynamic pictogram button as a complete UI subtree. The same
+  // effective transform applies to its state images and its rectangular
+  // hitbox, unlike SetSize which only changes the button's layout rectangle.
+  if (Panel <> nil) and (Panel.FirstChild <> nil) and (ScaleFactor <> 1) then
+  begin
+    Screen.RootUiObject.UpdateAbsolutePosition;
+    PanelScale := Panel.GetDisplayScale;
+    ButtonScale := PanelScale * ScaleFactor;
+    PanelLeft := Round(Panel.AbsolutePosition.X * PanelScale);
+    PanelRight := Round((Panel.AbsolutePosition.X + Panel.ClientSize.X) * PanelScale);
+    PanelBottom := Round((Panel.AbsolutePosition.Y + Panel.ClientSize.Y) * PanelScale);
+    Child := Panel.FirstChild;
+    while Child <> nil do
+    begin
+      NextChild := Child.NextSibling;
+      UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
+          >= (Panel.ClientSize.X div 2);
+      if UseRightAnchor then
+        ScreenPosition.X := PanelRight - Round((Panel.ClientSize.X - Child.LocalPosition.X) * ButtonScale)
+      else
+        ScreenPosition.X := PanelLeft + Round(Child.LocalPosition.X * ButtonScale);
+      ScreenPosition.Y := PanelBottom - Round((Panel.ClientSize.Y - Child.LocalPosition.Y) * ButtonScale);
+      PlaceControlAtScreen(Child, ScreenPosition, ButtonScale);
+      Child := NextChild;
+    end;
+    Screen.RootUiObject.UpdateAbsolutePosition;
+    Screen.RootUiObject.UpdateSubtreeHitBounds;
   end;
 
   RebuildMessageMirror(SkipLock);
