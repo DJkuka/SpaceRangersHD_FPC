@@ -1071,6 +1071,7 @@ var
   Count, MaxCount, X, NewX, NewY: Integer;
   ScaleFactor: Single;
   UseRightAnchor: Boolean;
+  AnchorAbsolute: TPoint;
 begin
   ClearMessageButtons;
   Panel := nil;
@@ -1156,10 +1157,15 @@ begin
       UseRightAnchor := (Child.LocalPosition.X + Child.ClientSize.X div 2)
           >= (Panel.ClientSize.X div 2);
       if UseRightAnchor then
-        NewX := Panel.ClientSize.X - Round((Panel.ClientSize.X - Child.LocalPosition.X) * ScaleFactor)
+        AnchorAbsolute.X := Panel.AbsolutePosition.X + Panel.ClientSize.X
       else
-        NewX := Round(Child.LocalPosition.X * ScaleFactor);
-      NewY := Panel.ClientSize.Y - Round((Panel.ClientSize.Y - Child.LocalPosition.Y) * ScaleFactor);
+        AnchorAbsolute.X := Panel.AbsolutePosition.X;
+      // Pin every icon to its nearest horizontal edge and to the panel bottom.
+      // The renderer scales absolute positions from (0, 0), so compensate
+      // using the absolute anchor rather than scaling local child coordinates.
+      AnchorAbsolute.Y := Panel.AbsolutePosition.Y + Panel.ClientSize.Y;
+      NewX := Child.LocalPosition.X + Round(AnchorAbsolute.X * (1 / ScaleFactor - 1));
+      NewY := Child.LocalPosition.Y + Round(AnchorAbsolute.Y * (1 / ScaleFactor - 1));
       Child.DisplayScale := Child.DisplayScale * ScaleFactor;
       Child.SetPosition(Classes.Point(NewX, NewY));
       Child := NextChild;
