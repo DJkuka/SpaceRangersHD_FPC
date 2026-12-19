@@ -527,7 +527,8 @@ procedure TfStarMap.InitializeLayout;
 var
   HudSize, HudOffset: TPoint;
   HudExtraWidth, HudExtraHeight: Integer;
-  HudScale: Single;
+  HudScale, ScaleFactor: Single;
+  HudPanel: TObjectGI;
 
   procedure PlaceHud(Control: TObjectGI; X, Y: Integer);
   begin
@@ -535,6 +536,28 @@ var
     // normal viewport and its original click, pan and camera coordinates.
     Control.SetPosition(Classes.Point(Control.LocalPosition.X + HudOffset.X + X, Control.LocalPosition.Y + HudOffset.Y + Y));
     Control.DisplayScale := HudScale;
+  end;
+
+  procedure ScalePanelSpaceFromLeftBottom(Control: TObjectGI);
+  var
+    ParentPosition, NewAbsolute, NewPosition: TPoint;
+  begin
+    if (Control = nil) or (Control.Parent = nil) or (ScaleFactor = 1) then
+      Exit;
+    // Scale the complete PanelSpace subtree. This keeps button images,
+    // button hit rectangles and the weapon panel in the same transform.
+    // The left edge and bottom edge stay fixed; the right side grows outward.
+    ParentPosition := Control.Parent.AbsolutePosition;
+    NewAbsolute := Classes.Point(
+        Round(Control.AbsolutePosition.X / ScaleFactor),
+        Round((Control.AbsolutePosition.Y + Control.ClientSize.Y) / ScaleFactor) - Control.ClientSize.Y
+    );
+    NewPosition := Classes.Point(
+        NewAbsolute.X - ParentPosition.X,
+        NewAbsolute.Y - ParentPosition.Y
+    );
+    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
+    Control.SetPosition(NewPosition);
   end;
 
 begin
@@ -571,7 +594,16 @@ begin
       SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)));
       DisplayScale := HudScale;
     end;
-    PlaceHud(FindByNameRecursive('PanelSpace'), HudExtraWidth div 2, HudExtraHeight div 2);
+    HudPanel := FindByNameRecursive('PanelSpace');
+    PlaceHud(HudPanel, HudExtraWidth div 2, HudExtraHeight div 2);
+    ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+    RootUiObject.UpdateAbsolutePosition;
+    // Scale the container instead of its five separate children. The
+    // container's clip bounds and every descendant button hitbox therefore
+    // receive exactly the same scale as the artwork.
+    ScalePanelSpaceFromLeftBottom(HudPanel);
+    RootUiObject.UpdateAbsolutePosition;
+    RootUiObject.UpdateSubtreeHitBounds;
     if GiResourceVariant = 2 then
       FindByNameRecursive('PanelLoad').SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)))
     else if GiResourceVariant = 1 then
