@@ -538,22 +538,20 @@ var
     Control.DisplayScale := HudScale;
   end;
 
-  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
+  procedure ScalePanelSpaceChild(Control, Container: TObjectGI; AnchorX, AnchorY: Integer);
   var
-    AbsolutePosition, ParentPosition, NewPosition: TPoint;
+    NewPosition: TPoint;
   begin
-    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) or (ScaleFactor = 1) then
       Exit;
-    // Match the bottom-bar scale anchor so the two HUD groups grow together.
-    AbsolutePosition := Control.AbsolutePosition;
-    ParentPosition := Control.Parent.AbsolutePosition;
-    Control.DisplayScale := Control.DisplayScale * ExtraScale;
+    // Scale the two halves away from their shared seam in PanelSpace:
+    // the four-button side grows right from X=315, while PS_Up grows left
+    // from its right edge at X=327. Both keep the common bottom at Y=63.
     NewPosition := Classes.Point(
-        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
-            - ParentPosition.X - Control.ClientSize.X div 2,
-        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
-            - ParentPosition.Y - Control.ClientSize.Y
+        AnchorX + Round((Control.LocalPosition.X - AnchorX) * ScaleFactor),
+        AnchorY + Round((Control.LocalPosition.Y - AnchorY) * ScaleFactor)
     );
+    Control.DisplayScale := Control.DisplayScale * ScaleFactor;
     Control.SetPosition(NewPosition);
   end;
 
@@ -595,8 +593,19 @@ begin
     PlaceHud(HudPanel, HudExtraWidth div 2, HudExtraHeight div 2);
     ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
     RootUiObject.UpdateAbsolutePosition;
-    ApplyScaleAroundBottomCenter(HudPanel, ScaleFactor);
+    // Main.dat defines PanelSpace as 502x63. Its weapon subpanel occupies
+    // X=0..327, while the four-button group and background occupy X=315..502.
+    // Scaling the whole 502px parent uses the wrong centre for the visible
+    // four-button strip, so scale each side around the shared seam instead.
+    ScalePanelSpaceChild(FindByNameRecursive('PS_Up'), HudPanel, 327, 63);
+    ScalePanelSpaceChild(FindByNameRecursive('PS_Show'), HudPanel, 315, 63);
+    ScalePanelSpaceChild(FindByNameRecursive('PS_Hide'), HudPanel, 315, 63);
+    ScalePanelSpaceChild(FindByNameRecursive('PS_Scaner'), HudPanel, 315, 63);
+    ScalePanelSpaceChild(FindByNameRecursive('PS_Talk'), HudPanel, 315, 63);
+    ScalePanelSpaceChild(FindByNameRecursive('PS_Film'), HudPanel, 315, 63);
+    ScalePanelSpaceChild(FindByNameRecursive('PS_ImageBG'), HudPanel, 315, 63);
     RootUiObject.UpdateAbsolutePosition;
+    RootUiObject.UpdateSubtreeHitBounds;
     if GiResourceVariant = 2 then
       FindByNameRecursive('PanelLoad').SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)))
     else if GiResourceVariant = 1 then
