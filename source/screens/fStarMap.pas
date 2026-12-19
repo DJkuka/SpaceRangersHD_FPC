@@ -527,7 +527,8 @@ procedure TfStarMap.InitializeLayout;
 var
   HudSize, HudOffset: TPoint;
   HudExtraWidth, HudExtraHeight: Integer;
-  HudScale: Single;
+  HudScale, ScaleFactor: Single;
+  HudPanel: TObjectGI;
 
   procedure PlaceHud(Control: TObjectGI; X, Y: Integer);
   begin
@@ -535,6 +536,25 @@ var
     // normal viewport and its original click, pan and camera coordinates.
     Control.SetPosition(Classes.Point(Control.LocalPosition.X + HudOffset.X + X, Control.LocalPosition.Y + HudOffset.Y + Y));
     Control.DisplayScale := HudScale;
+  end;
+
+  procedure ApplyScaleAroundBottomCenter(Control: TObjectGI; ExtraScale: Single);
+  var
+    AbsolutePosition, ParentPosition, NewPosition: TPoint;
+  begin
+    if (Control = nil) or (Control.Parent = nil) or (ExtraScale = 1) then
+      Exit;
+    // Match the bottom-bar scale anchor so the two HUD groups grow together.
+    AbsolutePosition := Control.AbsolutePosition;
+    ParentPosition := Control.Parent.AbsolutePosition;
+    Control.DisplayScale := Control.DisplayScale * ExtraScale;
+    NewPosition := Classes.Point(
+        Round((AbsolutePosition.X + Control.ClientSize.X / 2) / ExtraScale)
+            - ParentPosition.X - Control.ClientSize.X div 2,
+        Round((AbsolutePosition.Y + Control.ClientSize.Y) / ExtraScale)
+            - ParentPosition.Y - Control.ClientSize.Y
+    );
+    Control.SetPosition(NewPosition);
   end;
 
 begin
@@ -571,7 +591,12 @@ begin
       SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)));
       DisplayScale := HudScale;
     end;
-    PlaceHud(FindByNameRecursive('PanelSpace'), HudExtraWidth div 2, HudExtraHeight div 2);
+    HudPanel := FindByNameRecursive('PanelSpace');
+    PlaceHud(HudPanel, HudExtraWidth div 2, HudExtraHeight div 2);
+    ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+    RootUiObject.UpdateAbsolutePosition;
+    ApplyScaleAroundBottomCenter(HudPanel, ScaleFactor);
+    RootUiObject.UpdateAbsolutePosition;
     if GiResourceVariant = 2 then
       FindByNameRecursive('PanelLoad').SetPosition(Classes.Point(-(GameScreenWidth shr 1), -(GameScreenHeight shr 1)))
     else if GiResourceVariant = 1 then
