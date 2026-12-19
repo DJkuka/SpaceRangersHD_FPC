@@ -538,28 +538,23 @@ var
     Control.DisplayScale := HudScale;
   end;
 
-  procedure ScalePanelSpaceChild(Control, Container: TObjectGI; AnchorX, AnchorY: Integer);
+  procedure ScalePanelSpaceFromLeftBottom(Control: TObjectGI);
   var
-    NewPosition: TPoint;
-    AnchorAbsolute: TPoint;
-    PositionOffset: TPoint;
+    ParentPosition, NewAbsolute, NewPosition: TPoint;
   begin
-    if (Control = nil) or (Container = nil) or (Control.Parent <> Container) or (ScaleFactor = 1) then
+    if (Control = nil) or (Control.Parent = nil) or (ScaleFactor = 1) then
       Exit;
-    // DrawControl scales absolute screen coordinates from (0, 0). Compensate
-    // in the child's logical position so the requested absolute anchor stays
-    // fixed while the four-button side grows right and PS_Up grows left.
-    AnchorAbsolute := Classes.Point(
-        Container.AbsolutePosition.X + AnchorX,
-        Container.AbsolutePosition.Y + AnchorY
-    );
-    PositionOffset := Classes.Point(
-        Round(AnchorAbsolute.X * (1 / ScaleFactor - 1)),
-        Round(AnchorAbsolute.Y * (1 / ScaleFactor - 1))
+    // Scale the complete PanelSpace subtree. This keeps button images,
+    // button hit rectangles and the weapon panel in the same transform.
+    // The left edge and bottom edge stay fixed; the right side grows outward.
+    ParentPosition := Control.Parent.AbsolutePosition;
+    NewAbsolute := Classes.Point(
+        Round(Control.AbsolutePosition.X / ScaleFactor),
+        Round((Control.AbsolutePosition.Y + Control.ClientSize.Y) / ScaleFactor) - Control.ClientSize.Y
     );
     NewPosition := Classes.Point(
-        Control.LocalPosition.X + PositionOffset.X,
-        Control.LocalPosition.Y + PositionOffset.Y
+        NewAbsolute.X - ParentPosition.X,
+        NewAbsolute.Y - ParentPosition.Y
     );
     Control.DisplayScale := Control.DisplayScale * ScaleFactor;
     Control.SetPosition(NewPosition);
@@ -603,17 +598,10 @@ begin
     PlaceHud(HudPanel, HudExtraWidth div 2, HudExtraHeight div 2);
     ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
     RootUiObject.UpdateAbsolutePosition;
-    // Main.dat defines PanelSpace as 502x63. Its weapon subpanel occupies
-    // X=0..327, while the four-button group and background occupy X=315..502.
-    // Scaling the whole 502px parent uses the wrong centre for the visible
-    // four-button strip, so scale each side around the shared seam instead.
-    ScalePanelSpaceChild(FindByNameRecursive('PS_Up'), HudPanel, 327, 63);
-    ScalePanelSpaceChild(FindByNameRecursive('PS_Show'), HudPanel, 315, 63);
-    ScalePanelSpaceChild(FindByNameRecursive('PS_Hide'), HudPanel, 315, 63);
-    ScalePanelSpaceChild(FindByNameRecursive('PS_Scaner'), HudPanel, 315, 63);
-    ScalePanelSpaceChild(FindByNameRecursive('PS_Talk'), HudPanel, 315, 63);
-    ScalePanelSpaceChild(FindByNameRecursive('PS_Film'), HudPanel, 315, 63);
-    ScalePanelSpaceChild(FindByNameRecursive('PS_ImageBG'), HudPanel, 315, 63);
+    // Scale the container instead of its five separate children. The
+    // container's clip bounds and every descendant button hitbox therefore
+    // receive exactly the same scale as the artwork.
+    ScalePanelSpaceFromLeftBottom(HudPanel);
     RootUiObject.UpdateAbsolutePosition;
     RootUiObject.UpdateSubtreeHitBounds;
     if GiResourceVariant = 2 then
