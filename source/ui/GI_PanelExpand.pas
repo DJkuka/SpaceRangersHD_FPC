@@ -15,38 +15,30 @@ procedure ExpandPanelBackground(
     HorizontalPercent: Integer;
     VerticalPercent: Integer
 );
-
-implementation
-
-uses
-  Classes,
-  Math;
-
-procedure ExpandPanelBackground(
-    Panel: TObjectGI;
-    Background: TImageGI;
-    HorizontalPercent: Integer;
-    VerticalPercent: Integer
-);
 var
-  PanelPosition, PanelSize, BackgroundSize: TPoint;
+  PanelPosition, PanelSize, BackgroundPosition, BackgroundSize: TPoint;
   PaddingX, PaddingY: Integer;
+  BackgroundIsChild: Boolean;
   Child, NextChild: TObjectGI;
 begin
-  // The background must share the panel's local coordinate system. Refuse to
-  // resize a different subtree rather than moving unrelated controls.
-  if (Panel = nil) or (Background = nil) or (Background.Parent <> Panel) then
+  if (Panel = nil) or (Background = nil) or (Panel.Parent = nil) then
+    Exit;
+  BackgroundIsChild := Background.Parent = Panel;
+  // The background can either be a child of its panel or a sibling in the
+  // same parent container. In both cases its frame is enlarged independently
+  // from the controls that sit on top of it.
+  if not BackgroundIsChild and (Background.Parent <> Panel.Parent) then
     Exit;
   if (HorizontalPercent <= 0) and (VerticalPercent <= 0) then
     Exit;
 
   PanelPosition := Panel.LocalPosition;
   PanelSize := Panel.ClientSize;
+  BackgroundPosition := Background.LocalPosition;
   BackgroundSize := Background.ClientSize;
-  // This panel is positioned at the right edge. Add width on its left side,
-  // keeping the right border fixed and avoiding any off-screen overhang.
+  // For right-side panels, the added width is placed on the left, toward the
+  // center of the 2000x1200 viewport. The bottom edge remains fixed.
   PaddingX := Max(0, Round(PanelSize.X * HorizontalPercent / 100.0));
-  // Keep the bottom edge fixed and add the extra height above the controls.
   PaddingY := Max(0, Round(PanelSize.Y * VerticalPercent / 100.0));
   if (PaddingX = 0) and (PaddingY = 0) then
     Exit;
@@ -54,6 +46,8 @@ begin
   Panel.SetPosition(Classes.Point(PanelPosition.X - PaddingX, PanelPosition.Y - PaddingY));
   Panel.SetSize(Classes.Point(PanelSize.X + PaddingX, PanelSize.Y + PaddingY));
 
+  // Counter-shift every foreground child. The buttons, labels, status values,
+  // and their hit areas therefore remain at their original screen positions.
   Child := Panel.FirstChild;
   while Child <> nil do
   begin
@@ -65,25 +59,19 @@ begin
     Child := NextChild;
   end;
 
-  // Use the original image dimensions: SetSize on the parent may already have
-  // invoked the image's automatic geometry update.
-  Background.SetPosition(Classes.Point(Background.LocalPosition.X, Background.LocalPosition.Y));
+  if BackgroundIsChild then
+    Background.SetPosition(BackgroundPosition)
+  else
+    Background.SetPosition(
+        Classes.Point(BackgroundPosition.X - PaddingX, BackgroundPosition.Y - PaddingY)
+    );
   Background.SetSize(
       Classes.Point(BackgroundSize.X + PaddingX, BackgroundSize.Y + PaddingY)
   );
 
-  if Panel.Parent <> nil then
-  begin
-    Panel.Parent.UpdateAbsolutePosition;
-    Panel.Parent.UpdateSubtreeHitBounds;
-    Panel.Parent.Invalidate;
-  end
-  else
-  begin
-    Panel.UpdateAbsolutePosition;
-    Panel.UpdateSubtreeHitBounds;
-    Panel.Invalidate;
-  end;
+  Panel.Parent.UpdateAbsolutePosition;
+  Panel.Parent.UpdateSubtreeHitBounds;
+  Panel.Parent.Invalidate;
 end;
 
 end.
