@@ -51,6 +51,7 @@ LIBRARIES = {
         "Java_io_github_pakompom_spacerangershd_GameActivity_nativeToggleKeyboard",
         "Java_io_github_pakompom_spacerangershd_GameActivity_nativeDensityChanged",
         "Java_io_github_pakompom_spacerangershd_GameActivity_nativeArcadeInput",
+        "sr_open_game_help",
     },
     "libRangers.so": {"sr_fpc_main"},
 }
