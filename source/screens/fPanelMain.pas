@@ -13,6 +13,7 @@ uses
   GI_Label,
   GI_MessageLoop,
   GI_Panel,
+  GI_PanelExpand,
   GI_PanelScrollBar,
   Types;
 
@@ -302,6 +303,8 @@ begin
   DateLabel := Self.Screen.GetByName('PM_Date') as TLabelGI;
   DateNextImage := Self.Screen.GetByName('PM_DateNextImage') as TImageGI;
   NextDateLabel := Self.Screen.GetByName('PM_DateNew') as TLabelGI;
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
+    ExpandPanelBackground(ShipButton.Parent, BackgroundImage, 0, 20);
   Self.Screen.SetHelpCallback(ShowControlHelp);
   CurrentDateColor := GetStyleColorGI('PanelMain.TextColor', 200, 240, 255);
   AdvancingDateColor := GetStyleColorGI('PanelMain.DateTransitionColor', 6, 166, 198);
@@ -380,7 +383,10 @@ var
   end;
 
 begin
-  ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
+    ScaleFactor := 1
+  else
+    ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
   Screen.RootUiObject.UpdateAbsolutePosition;
   if Panel.DisplayScale <> 1 then
   begin
@@ -389,14 +395,19 @@ begin
   end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
-  // Transform all children of the common bottom-bar container as two groups.
-  // This keeps button spacing and associated indicators in proportion rather
-  // than enlarging individual buttons into their neighbours.
-  ScaleBarChildren(ShipButton.Parent);
+  // In enlarged-panel mode only the background grows. Native controls,
+  // icon positions and hit targets stay at their original absolute positions.
+  if not (LargeHudPanelsEnabled and GameMobileUiEnabled) then
+  begin
+    // Transform all children of the common bottom-bar container as two groups.
+    // This keeps button spacing and associated indicators in proportion rather
+    // than enlarging individual buttons into their neighbours.
+    ScaleBarChildren(ShipButton.Parent);
 
-  // The message-icon strip is a separate full-width panel. Its contents are
-  // left-anchored and scaled independently; the strip itself keeps its width.
-  ScaleBarChildren(MessagePanel);
+    // The message-icon strip is a separate full-width panel. Its contents are
+    // left-anchored and scaled independently; the strip itself keeps its width.
+    ScaleBarChildren(MessagePanel);
+  end;
 
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
@@ -410,9 +421,15 @@ begin
 end;
 
 function TfPanelMain.ContentLayoutHeight: Integer;
+var
+  BarScale: Single;
 begin
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
+    BarScale := 1
+  else
+    BarScale := HudBarScalePercent / 100.0;
   Result := GameScreenHeight
-      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * HudBarScalePercent / 100.0 - 1));
+      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * BarScale - 1));
 end;
 
 function TfPanelMain.ContentBounds: TRect;

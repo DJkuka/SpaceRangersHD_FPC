@@ -17,6 +17,7 @@ uses
   GI_Label,
   GI_MessageLoop,
   GI_Panel,
+  GI_PanelExpand,
   GI_SpaceCircle,
   GI_SpaceImg,
   GI_StarField,
@@ -686,8 +687,15 @@ begin
   HideSpacePanelButton.UpCallback := ToggleWeaponPanelClicked;
   ShowSpacePanelButton.UpCallback := ToggleWeaponPanelClicked;
   WeaponPanel := GetByName('PS_Up') as TPanelGI;
-  WeaponPanelRestTop := WeaponPanel.LocalPosition.Y;
   SpacePanel := GetByName('PanelSpace') as TPanelGI;
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
+  begin
+    // Widen the right-hand frames toward the middle of the viewport and
+    // add upper padding. The button controls remain at their original spots.
+    ExpandPanelBackground(SpacePanel, SpaceBackgroundImage, 12, 24);
+    ExpandPanelBackground(WeaponPanel, WeaponBackgroundImage, 12, 24);
+  end;
+  WeaponPanelRestTop := WeaponPanel.LocalPosition.Y;
   SpacePanelRestTop := SpacePanel.LocalPosition.Y;
   (GetByName('MapPanel') as TGraphBufGI).BindExternalGraphBuf(RenderScratchBuffer);
   BattleMusicSelected := False;

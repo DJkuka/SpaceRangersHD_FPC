@@ -51,6 +51,7 @@ LIBRARIES = {
         "Java_io_github_pakompom_spacerangershd_GameActivity_nativeToggleKeyboard",
         "Java_io_github_pakompom_spacerangershd_GameActivity_nativeDensityChanged",
         "Java_io_github_pakompom_spacerangershd_GameActivity_nativeArcadeInput",
+        "sr_open_game_help",
     },
     "libRangers.so": {"sr_fpc_main"},
 }
@@ -198,7 +199,7 @@ def build_android_libraries(config: BuildConfig, rebuild: bool, ndk: Path, toolc
         f"-FU{config.units}", f"-FE{config.binary_directory}", f"-Fl{native}",
         f"-Fl{prefix / 'lib'}", f"-Fl{syslibs / str(ANDROID_MIN_API)}",
         f"-Fl{unwind.parent}", f"-Fl{builtins.parent}",
-        f'-k"-L{native}"', "-k-lokgf", f'-k"{builtins}"',
+        f'-k"-L{native}"', "-k-lokgf", "-k-lmain", f'-k"{builtins}"',
         "-k-z", f"-kmax-page-size={ANDROID_PAGE_SIZE}", "-k-z", f"-kcommon-page-size={ANDROID_PAGE_SIZE}",
         "-k--no-undefined", ROOT / "source/Rangers.dpr",
     ], rebuild, config.binary_directory / "libRangers.so", tuple(libraries))  # fmt: skip

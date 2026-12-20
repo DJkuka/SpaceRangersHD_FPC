@@ -34,6 +34,9 @@
   <string name="launcher_error_create_resources">Не удалось создать папку для файлов игры.</string>
   <string name="launcher_error_cleanup_import">Не удалось удалить временные файлы: %1$s</string>
   <string name="controls_title">Управление</string>
+  <string name="help_missing">Файл справки help/indexR.htm не найден в папке игры.</string>
+  <string name="help_reader_missing">Не найден CHM Reader X. Установите приложение и повторите попытку.</string>
+  <string name="help_open_failed">Не удалось передать файл справки в CHM Reader X.</string>
   <string name="controls_right_click">Правый клик</string>
   <string name="controls_right_click_on">Правый клик: вкл.</string>
   <string name="controls_keyboard">Клавиатура</string>

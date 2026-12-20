@@ -3,15 +3,19 @@ package io.github.pakompom.spacerangershd;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.ContentValues;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.database.Cursor;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
+import android.provider.MediaStore;
+import android.webkit.MimeTypeMap;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.*;
@@ -25,6 +29,7 @@ import java.util.Collections;
 import java.util.Enumeration;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -493,6 +498,84 @@ public final class LauncherActivity extends Activity {
                 name.length() > 12 && file.size != 0;
         }
 
+        private String newHelpRelativeRoot() {
+            return Environment.DIRECTORY_DOWNLOADS + "/SpaceRangersHD-GameHelp/" +
+                   context.getPackageName() + "/" + UUID.randomUUID().toString() + "/";
+        }
+
+        private String helpMimeType(String name) {
+            String extension = MimeTypeMap.getFileExtensionFromUrl(name);
+            if ("htm".equalsIgnoreCase(extension) || "html".equalsIgnoreCase(extension))
+                return "text/html";
+            if ("css".equalsIgnoreCase(extension))
+                return "text/css";
+            String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+                extension == null ? "" : extension.toLowerCase(Locale.ROOT));
+            return mime == null ? "application/octet-stream" : mime;
+        }
+
+        private void publishHelp(Resource source, String rootPath,
+                                 String relativeDirectory) throws IOException {
+            if (source.directory) {
+                for (Resource child : children(source.uri, source.path + "/").values())
+                    publishHelp(child, rootPath, relativeDirectory + child.name +
+                        (child.directory ? "/" : ""));
+                return;
+            }
+
+            android.content.ContentResolver resolver = context.getContentResolver();
+            ContentValues values = new ContentValues();
+            values.put(MediaStore.MediaColumns.DISPLAY_NAME, source.name);
+            values.put(MediaStore.MediaColumns.MIME_TYPE, helpMimeType(source.name));
+            values.put(MediaStore.MediaColumns.RELATIVE_PATH, rootPath + relativeDirectory);
+            values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+            Uri item = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+            if (item == null)
+                throw new IOException("Cannot create shared help file: " + source.path);
+
+            try {
+                long copied = 0;
+                try (InputStream input = resolver.openInputStream(source.uri);
+                     OutputStream raw = resolver.openOutputStream(item, "w")) {
+                    if (input == null)
+                        throw new GameFiles.Failure(R.string.launcher_error_read_resource,
+                                                    source.path);
+                    if (raw == null)
+                        throw new IOException("Cannot write shared help file: " + source.path);
+                    try (OutputStream output = new BufferedOutputStream(raw)) {
+                        int count;
+                        while ((count = input.read(buffer)) != -1) {
+                            output.write(buffer, 0, count);
+                            copied += count;
+                            total += count;
+                            if (total - lastProgress >= 32 * 1024 * 1024) {
+                                lastProgress = total;
+                                transfer.progress(total / 1048576);
+                            }
+                        }
+                    }
+                }
+                if (source.size >= 0 && copied != source.size)
+                    throw new GameFiles.Failure(R.string.launcher_error_incomplete_resource,
+                                                source.path);
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                if (resolver.update(item, ready, null, null) != 1)
+                    throw new IOException("Cannot publish shared help file: " + source.path);
+            } catch (IOException | RuntimeException error) {
+                resolver.delete(item, null, null);
+                throw error;
+            }
+        }
+
+        private static void deletePublishedHelp(Context context, String relativeRoot) {
+            if (relativeRoot == null || relativeRoot.isEmpty())
+                return;
+            context.getContentResolver().delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+                new String[] {relativeRoot + "%"});
+        }
+
         private void copy(Resource source, File target) throws IOException {
             if (source.directory) {
                 if (!target.mkdir())
@@ -539,8 +622,27 @@ public final class LauncherActivity extends Activity {
             Resource mods = files.get("mods");
             if (mods != null)
                 require(files, "Mods", true);
+
+            // The HTML reader needs file:// access, so import the complete help
+            // tree directly into a dedicated public Downloads directory. It is
+            // intentionally not duplicated in the private game directory.
+            Resource help = files.get("help");
+            if (help != null) {
+                if (!help.directory)
+                    throw new GameFiles.Failure(
+                        R.string.launcher_error_expected_directory, "help");
+                require(children(help.uri, help.path + "/"), "indexR.htm", false);
+            }
+
+            String oldHelpRoot = context.getSharedPreferences("game-help", Context.MODE_PRIVATE)
+                                        .getString("relative_root", null);
+            String newHelpRoot = help == null ? null : newHelpRelativeRoot();
+            boolean gameCommitted = false;
             File stage = new File(context.getFilesDir(), "resource-import");
             try {
+                if (newHelpRoot != null)
+                    publishHelp(help, newHelpRoot, "");
+
                 if (!stage.mkdir())
                     throw new GameFiles.Failure(R.string.launcher_error_create_resources);
                 copy(install, new File(stage, "INSTALL.TXT"));
@@ -556,15 +658,30 @@ public final class LauncherActivity extends Activity {
                 copy(data, new File(stage, "data"));
                 if (mods != null)
                     copy(mods, new File(stage, "Mods"));
-                // Recheck actual bytes: document providers can report an unknown
-                // size, including for an empty required file.
+
                 validateInstalled(stage);
                 lease.replace(stage, "game");
+                gameCommitted = true;
+
+                android.content.SharedPreferences.Editor preference =
+                    context.getSharedPreferences("game-help", Context.MODE_PRIVATE).edit();
+                if (newHelpRoot == null)
+                    preference.remove("relative_root");
+                else
+                    preference.putString("relative_root", newHelpRoot);
+                preference.commit();
+
+                // Remove only the previous export owned by this app, and only
+                // after the new game import and its replacement help are ready.
+                if (oldHelpRoot != null && !oldHelpRoot.equals(newHelpRoot))
+                    deletePublishedHelp(context, oldHelpRoot);
             } finally {
-                // A successful replacement renames the stage out of the way.
                 GameFiles.deleteTree(stage);
+                if (!gameCommitted && newHelpRoot != null)
+                    deletePublishedHelp(context, newHelpRoot);
             }
         }
+
     }
 
     private static long zipDirectory(File directory, String path, ZipOutputStream zip)

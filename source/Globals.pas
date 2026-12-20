@@ -1015,6 +1015,9 @@ begin
             MinHudBarScalePercent,
             MaxHudBarScalePercent
         );
+  LargeHudPanelsEnabled := False;
+  if UserSettingsConfig.CountParamsByPath('LargeHudPanels') > 0 then
+    LargeHudPanelsEnabled := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('LargeHudPanels'));
   SpacePinchZoom := True;
   if UserSettingsConfig.CountParamsByPath('SpacePinchZoom') > 0 then
     SpacePinchZoom := ParseEnabledNameGI(UserSettingsConfig.GetParamByPathOrMarker('SpacePinchZoom'));

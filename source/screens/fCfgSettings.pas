@@ -389,6 +389,14 @@ begin
           False
       );
   AddOptionSlider(ValueLabel, MinHudBarScalePercent, MaxHudBarScalePercent, HudBarScalePercent, 5, FormatInteger);
+  // This is a separate on/off layout option; it does not replace the legacy scale slider.
+  AddOptionLabel(
+      'LargeHudPanels',
+      OptionCaption('LargeHudPanels', 'Enlarged HUD panel backgrounds', 'Увеличенные панели интерфейса'),
+      False
+  );
+  AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), LargeHudPanelsEnabled, False);
+  AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not LargeHudPanelsEnabled, False);
   AddOptionLabel(
       'SpacePinchZoom',
       OptionCaption('SpacePinchZoom', 'Pinch to zoom in space', 'Масштабирование двумя пальцами'),
@@ -1980,6 +1988,11 @@ begin
     // until its screens close; their callbacks still own the old layout.
     RestartNeeded := True;
   end;
+  Index := GetOptionValue('LargeHudPanels');
+  if Boolean(Index) <> LargeHudPanelsEnabled then
+    RestartNeeded := True;
+  LargeHudPanelsEnabled := Boolean(Index);
+  UserSettingsConfig.SetOrAddParam('LargeHudPanels', BoolToWideString(LargeHudPanelsEnabled));
   Index := GetOptionValue('Resolution');
   if Index >= 0 then
   begin

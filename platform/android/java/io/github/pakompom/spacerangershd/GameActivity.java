@@ -1,8 +1,16 @@
 package io.github.pakompom.spacerangershd;
 
 import android.content.Context;
+import android.content.ComponentName;
+import android.content.Intent;
+import android.content.ActivityNotFoundException;
+import android.net.Uri;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Environment;
+import android.database.Cursor;
+import android.provider.MediaStore;
+import android.os.StrictMode;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -11,6 +19,8 @@ import android.view.WindowManager;
 import android.widget.*;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.HashSet;
 import java.util.Locale;
 import org.libsdl.app.SDLActivity;
@@ -37,6 +47,93 @@ public final class GameActivity extends SDLActivity {
         runOnUiThread(() -> {
             if (arcadeControls != null)
                 arcadeControls.setControls(controls);
+        });
+    }
+
+    private File findImportedHelpIndex() {
+        String relativeRoot = getSharedPreferences("game-help", MODE_PRIVATE)
+                                  .getString("relative_root", null);
+        String expectedPrefix = Environment.DIRECTORY_DOWNLOADS +
+            "/SpaceRangersHD-GameHelp/" + getPackageName() + "/";
+        if (relativeRoot == null || !relativeRoot.startsWith(expectedPrefix))
+            return null;
+
+        // Resolve the exact file MediaStore published during game import.
+        // Do not reconstruct a filesystem path from RELATIVE_PATH: on scoped
+        // storage the provider's actual DATA path is the authoritative path.
+        String[] projection = {
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATA
+        };
+        try (Cursor cursor = getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                new String[] {relativeRoot},
+                null)) {
+            if (cursor == null)
+                return null;
+            int nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+            int dataColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
+            if (nameColumn < 0 || dataColumn < 0)
+                return null;
+
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(nameColumn);
+                if (name == null || !"indexR.htm".equalsIgnoreCase(name) ||
+                    cursor.isNull(dataColumn))
+                    continue;
+                File index = new File(cursor.getString(dataColumn));
+                if (index.isFile() && index.length() > 0)
+                    return index;
+            }
+        } catch (RuntimeException error) {
+            // A missing/inaccessible MediaStore row must not launch the reader
+            // with a guessed or nonexistent file path.
+            return null;
+        }
+        return null;
+    }
+
+    private void launchChmReader(File htmlFile) {
+        final String readerPackage = "com.pdagate.chmreader";
+        try {
+            // The supplied CHM Reader X manifest exports this exact activity
+            // and registers ACTION_VIEW for file:// + text/html.
+            getPackageManager().getPackageInfo(readerPackage, 0);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setComponent(new ComponentName(
+                readerPackage, "com.pdagate.chmreaderlib.CHMReader"));
+            intent.addCategory(Intent.CATEGORY_DEFAULT);
+            intent.setDataAndType(Uri.fromFile(htmlFile), "text/html");
+
+            StrictMode.VmPolicy previousPolicy = StrictMode.getVmPolicy();
+            try {
+                StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build());
+                startActivity(intent);
+            } finally {
+                StrictMode.setVmPolicy(previousPolicy);
+            }
+        } catch (android.content.pm.PackageManager.NameNotFoundException |
+                 ActivityNotFoundException error) {
+            Toast.makeText(textContext, R.string.help_reader_missing,
+                           Toast.LENGTH_LONG).show();
+        } catch (SecurityException error) {
+            Toast.makeText(textContext, R.string.help_open_failed,
+                           Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // Called by the Pascal game thread through JNI. Help is exported once at
+    // game-folder import; opening it must not create another copy.
+    public void openGameHelp() {
+        runOnUiThread(() -> {
+            File index = findImportedHelpIndex();
+            if (index == null) {
+                Toast.makeText(textContext, R.string.help_missing, Toast.LENGTH_LONG).show();
+                return;
+            }
+            launchChmReader(index);
         });
     }
 

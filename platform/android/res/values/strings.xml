@@ -35,6 +35,11 @@
   <string name="launcher_error_create_resources">Cannot create the folder for game files.</string>
   <string name="launcher_error_cleanup_import">Cannot remove temporary files: %1$s</string>
   <string name="controls_title">Controls</string>
+  <string name="help_missing">The game help file help/indexR.htm was not found.</string>
+  <string name="help_preparing">Preparing the game help for CHM Reader X…</string>
+  <string name="help_prepare_failed">Could not prepare the game help: %1$s</string>
+  <string name="help_reader_missing">CHM Reader X was not found. Install the app and try again.</string>
+  <string name="help_open_failed">Could not open the game help in CHM Reader X.</string>
   <string name="controls_right_click">Right click</string>
   <string name="controls_right_click_on">Right click: on</string>
   <string name="controls_keyboard">Keyboard</string>
