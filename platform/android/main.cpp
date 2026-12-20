@@ -124,6 +124,23 @@ extern "C" int SDL_main(int argc, char **argv) {
     return result;
 }
 
+extern "C" int sr_open_game_help(void) {
+    auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
+    auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!env || !activity)
+        return 0;
+    const auto type = env->GetObjectClass(activity);
+    const auto method = env->GetMethodID(type, "openGameHelp", "()V");
+    if (method)
+        env->CallVoidMethod(activity, method);
+    const bool failed = env->ExceptionCheck();
+    if (failed)
+        env->ExceptionClear();
+    env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+    return method && !failed ? 1 : 0;
+}
+
 extern "C" JNIEXPORT void JNICALL
 Java_io_github_pakompom_spacerangershd_GameActivity_nativeCancelTouch(JNIEnv *, jclass) {
     post_input_event(0x53524354); // SRCT: cancel before SDL maps CANCEL to UP.
