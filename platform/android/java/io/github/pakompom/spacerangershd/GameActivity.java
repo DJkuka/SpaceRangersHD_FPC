@@ -23,7 +23,6 @@ import org.libsdl.app.SDLSurface;
 /** SDL owns rendering, audio, external input, and background lifecycle. */
 public final class GameActivity extends SDLActivity {
     static native void nativeCancelTouch();
-    private static native int nativeOpenGameHelp();
     private static native void nativeInputMode(int flags);
     private static native void nativeScroll(int direction);
     private static native void nativeToggleKeyboard();
