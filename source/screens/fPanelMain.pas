@@ -383,7 +383,10 @@ var
   end;
 
 begin
-  ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
+  if LargeHudPanelsEnabled then
+    ScaleFactor := 1
+  else
+    ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
   Screen.RootUiObject.UpdateAbsolutePosition;
   if Panel.DisplayScale <> 1 then
   begin
