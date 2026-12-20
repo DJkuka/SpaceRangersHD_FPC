@@ -1,6 +1,10 @@
 package io.github.pakompom.spacerangershd;
 
 import android.content.Context;
+import android.content.ClipData;
+import android.content.Intent;
+import android.content.ActivityNotFoundException;
+import android.net.Uri;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.view.KeyEvent;
@@ -19,6 +23,7 @@ import org.libsdl.app.SDLSurface;
 /** SDL owns rendering, audio, external input, and background lifecycle. */
 public final class GameActivity extends SDLActivity {
     static native void nativeCancelTouch();
+    private static native int nativeOpenGameHelp();
     private static native void nativeInputMode(int flags);
     private static native void nativeScroll(int direction);
     private static native void nativeToggleKeyboard();
@@ -37,6 +42,36 @@ public final class GameActivity extends SDLActivity {
         runOnUiThread(() -> {
             if (arcadeControls != null)
                 arcadeControls.setControls(controls);
+        });
+    }
+
+    // Invoked from the Pascal game thread through JNI. The external reader
+    // receives a temporary read-only URI for the installed game's help tree.
+    public void openGameHelp() {
+        runOnUiThread(() -> {
+            File index = new File(new File(getFilesDir(), "game"), "help/indexR.htm");
+            if (!index.isFile()) {
+                Toast.makeText(textContext, R.string.help_missing, Toast.LENGTH_LONG).show();
+                return;
+            }
+            Uri uri = new Uri.Builder()
+                .scheme("content")
+                .authority(getPackageName() + ".help")
+                .appendPath("help")
+                .appendPath("indexR.htm")
+                .build();
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setPackage("com.pdagate.chmreader");
+            intent.setDataAndType(uri, "text/html");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newUri(getContentResolver(), "Game help", uri));
+            try {
+                startActivity(intent);
+            } catch (ActivityNotFoundException error) {
+                Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
+            } catch (SecurityException error) {
+                Toast.makeText(textContext, R.string.help_open_failed, Toast.LENGTH_LONG).show();
+            }
         });
     }
 
