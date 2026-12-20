@@ -7,6 +7,7 @@ import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.StrictMode;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -59,7 +60,7 @@ public final class GameActivity extends SDLActivity {
         File downloads = Environment.getExternalStoragePublicDirectory(
             Environment.DIRECTORY_DOWNLOADS);
         File index = new File(new File(downloads, suffix), "indexR.htm");
-        return index.isFile() ? index : null;
+        return index;
     }
 
     private void launchChmReader(File htmlFile) {
