@@ -144,9 +144,17 @@ procedure TfGameMenu.HelpClicked(Sender: TObjectGI);
 var
   Document, ErrorText: WideString;
 begin
+{$IFDEF ANDROID}
+  Document := 'help/indexR.htm';
+{$ELSE}
   Document := LocalizedText('FormGameMenu.HelpFile');
-  if OpenGameURL(Document) then
-    MinimizeGameWindow
+{$ENDIF}
+  if OpenGameHelp(Document) then
+  begin
+{$IFNDEF ANDROID}
+    MinimizeGameWindow;
+{$ENDIF}
+  end
   else
   begin
     if LowerCaseWideString(SelectedLanguage) = 'russian' then
