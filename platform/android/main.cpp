@@ -124,7 +124,7 @@ extern "C" int SDL_main(int argc, char **argv) {
     return result;
 }
 
-extern "C" int sr_open_game_help(void) {
+extern "C" JNIEXPORT int JNICALL sr_open_game_help(void) {
     auto *env = static_cast<JNIEnv *>(SDL_AndroidGetJNIEnv());
     auto activity = static_cast<jobject>(SDL_AndroidGetActivity());
     if (!env || !activity)
