@@ -539,6 +539,18 @@ public final class LauncherActivity extends Activity {
             Resource mods = files.get("mods");
             if (mods != null)
                 require(files, "Mods", true);
+
+            // The help reader opens game/help/indexR.htm and resolves every
+            // stylesheet/image/link relative to that folder. Import the whole
+            // tree, not only the index document.
+            Resource help = files.get("help");
+            if (help != null) {
+                if (!help.directory)
+                    throw new GameFiles.Failure(
+                        R.string.launcher_error_expected_directory, "help");
+                require(children(help.uri, help.path + "/"), "indexR.htm", false);
+            }
+
             File stage = new File(context.getFilesDir(), "resource-import");
             try {
                 if (!stage.mkdir())
@@ -556,6 +568,8 @@ public final class LauncherActivity extends Activity {
                 copy(data, new File(stage, "data"));
                 if (mods != null)
                     copy(mods, new File(stage, "Mods"));
+                if (help != null)
+                    copy(help, new File(stage, "help"));
                 // Recheck actual bytes: document providers can report an unknown
                 // size, including for an empty required file.
                 validateInstalled(stage);
