@@ -1,12 +1,19 @@
 package io.github.pakompom.spacerangershd;
 
 import android.content.Context;
-import android.content.ClipData;
+import android.content.ContentValues;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.ActivityNotFoundException;
 import android.net.Uri;
 import android.content.res.Configuration;
 import android.os.Bundle;
+import android.os.Build;
+import android.os.Environment;
+import android.os.StrictMode;
+import android.provider.MediaStore;
+import android.database.Cursor;
+import android.webkit.MimeTypeMap;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
@@ -15,6 +22,10 @@ import android.view.WindowManager;
 import android.widget.*;
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.FileInputStream;
+import java.io.BufferedOutputStream;
 import java.util.HashSet;
 import java.util.Locale;
 import org.libsdl.app.SDLActivity;
@@ -35,7 +46,6 @@ public final class GameActivity extends SDLActivity {
     private GameFiles files;
     private int densityDpi;
     private ArcadeControls arcadeControls;
-    private Uri helpGrantUri;
 
     // Called on SDL's game thread; Android views belong to the UI thread.
     public void setArcadeControls(int controls) {
@@ -45,93 +55,177 @@ public final class GameActivity extends SDLActivity {
         });
     }
 
-    // Invoked from the Pascal game thread through JNI. Chm Reader X registers
-    // its HTML association for file:// requests from selected file managers,
-    // not necessarily for content:// requests. Resolve that file association
-    // first, then target the same exported activity with our grantable URI.
-    private android.content.pm.ResolveInfo findChmReaderHtmlHandler() {
-        final String readerPackage = "com.pdagate.chmreader";
-        Uri fileProbe = Uri.fromFile(
-            new File(getFilesDir(), "game/help/indexR.htm"));
-        String[] mimeTypes = {"text/html", "application/octet-stream", "*/*"};
-        for (String mimeType : mimeTypes) {
-            Intent probe = new Intent(Intent.ACTION_VIEW);
-            probe.addCategory(Intent.CATEGORY_DEFAULT);
-            probe.setDataAndType(fileProbe, mimeType);
-            for (android.content.pm.ResolveInfo candidate :
-                    getPackageManager().queryIntentActivities(
-                        probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
-                if (candidate.activityInfo != null &&
-                    candidate.activityInfo.exported &&
-                    readerPackage.equals(candidate.activityInfo.packageName))
-                    return candidate;
-            }
-        }
-        return null;
+    // CHM Reader X's manifest accepts file:// only. Stage the complete help
+    // tree in the public Downloads collection so its MANAGE_EXTERNAL_STORAGE
+    // permission can read the index and all relative assets.
+    private String publicHelpRelativeRoot() {
+        return Environment.DIRECTORY_DOWNLOADS + "/SpaceRangersHD-GameHelp/" +
+               getPackageName() + "/";
     }
 
+    private String helpMimeType(File file) {
+        String extension = MimeTypeMap.getFileExtensionFromUrl(file.getName());
+        if ("htm".equalsIgnoreCase(extension) || "html".equalsIgnoreCase(extension))
+            return "text/html";
+        if ("css".equalsIgnoreCase(extension))
+            return "text/css";
+        String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            extension == null ? "" : extension.toLowerCase(Locale.ROOT));
+        return mime == null ? "application/octet-stream" : mime;
+    }
+
+    private File publishHelpFile(File source, String relativeDirectory) throws IOException {
+        android.content.ContentResolver resolver = getContentResolver();
+        Uri collection = MediaStore.Downloads.EXTERNAL_CONTENT_URI;
+        ContentValues values = new ContentValues();
+        values.put(MediaStore.MediaColumns.DISPLAY_NAME, source.getName());
+        values.put(MediaStore.MediaColumns.MIME_TYPE, helpMimeType(source));
+        values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                   publicHelpRelativeRoot() + relativeDirectory);
+        values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+        Uri item = resolver.insert(collection, values);
+        if (item == null)
+            throw new IOException("MediaStore could not create " + source.getName());
+
+        try {
+            try (InputStream input = new FileInputStream(source);
+                 OutputStream raw = resolver.openOutputStream(item, "w")) {
+                if (raw == null)
+                    throw new IOException("Cannot write " + source.getName());
+                try (OutputStream output = new BufferedOutputStream(raw)) {
+                    byte[] buffer = new byte[64 * 1024];
+                    int count;
+                    while ((count = input.read(buffer)) != -1)
+                        output.write(buffer, 0, count);
+                }
+            }
+
+            ContentValues ready = new ContentValues();
+            ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+            if (resolver.update(item, ready, null, null) != 1)
+                throw new IOException("Cannot publish " + source.getName());
+
+            String[] projection = {MediaStore.MediaColumns.DATA};
+            String path = null;
+            try (Cursor cursor = resolver.query(item, projection, null, null, null)) {
+                if (cursor != null && cursor.moveToFirst() && !cursor.isNull(0))
+                    path = cursor.getString(0);
+            }
+            if (path == null || path.isEmpty())
+                throw new IOException("Android did not return the shared file path");
+            File published = new File(path);
+            if (!published.isFile())
+                throw new IOException("Published help file is not accessible: " + path);
+            return published;
+        } catch (IOException | RuntimeException error) {
+            resolver.delete(item, null, null);
+            throw error;
+        }
+    }
+
+    private void publishHelpDirectory(File directory, String relativeDirectory,
+                                      File[] publishedIndex) throws IOException {
+        File[] children = directory.listFiles();
+        if (children == null)
+            throw new IOException("Cannot read help directory: " + directory);
+        java.util.Arrays.sort(children,
+            (left, right) -> left.getName().compareToIgnoreCase(right.getName()));
+        for (File child : children) {
+            if (child.isDirectory()) {
+                publishHelpDirectory(child, relativeDirectory + child.getName() + "/",
+                                     publishedIndex);
+            } else if (child.isFile()) {
+                File published = publishHelpFile(child, relativeDirectory);
+                if (relativeDirectory.isEmpty() &&
+                    child.getName().equalsIgnoreCase("indexR.htm"))
+                    publishedIndex[0] = published;
+            } else {
+                throw new IOException("Unsupported help entry: " + child);
+            }
+        }
+    }
+
+    private File prepareHelpForChmReader(File helpDirectory) throws IOException {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)
+            throw new IOException("Public MediaStore help export requires Android 10 or newer");
+
+        File sourceIndex = new File(helpDirectory, "indexR.htm");
+        if (!sourceIndex.isFile())
+            throw new IOException("help/indexR.htm was not found");
+
+        String relativeRoot = publicHelpRelativeRoot();
+        // Remove only the dedicated directory created by this app, so removed
+        // files from an older game import cannot remain beside the new index.
+        getContentResolver().delete(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            MediaStore.MediaColumns.RELATIVE_PATH + " LIKE ?",
+            new String[] {relativeRoot + "%"});
+
+        File[] publishedIndex = new File[1];
+        publishHelpDirectory(helpDirectory, "", publishedIndex);
+        if (publishedIndex[0] == null || !publishedIndex[0].isFile())
+            throw new IOException("Could not publish help/indexR.htm");
+        return publishedIndex[0];
+    }
+
+    private void launchChmReader(File htmlFile) {
+        final String readerPackage = "com.pdagate.chmreader";
+        try {
+            // These are the exact exported component and file:// HTML handler
+            // declared in the reader manifest supplied by the user.
+            getPackageManager().getPackageInfo(readerPackage, 0);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setComponent(new ComponentName(
+                readerPackage, "com.pdagate.chmreaderlib.CHMReader"));
+            intent.addCategory(Intent.CATEGORY_DEFAULT);
+            intent.setDataAndType(Uri.fromFile(htmlFile), "text/html");
+
+            // The reader's legacy manifest requires file://. Restrict the
+            // temporary StrictMode relaxation to this one explicit hand-off.
+            StrictMode.VmPolicy previousPolicy = StrictMode.getVmPolicy();
+            try {
+                StrictMode.setVmPolicy(new StrictMode.VmPolicy.Builder().build());
+                startActivity(intent);
+            } finally {
+                StrictMode.setVmPolicy(previousPolicy);
+            }
+        } catch (android.content.pm.PackageManager.NameNotFoundException |
+                 ActivityNotFoundException error) {
+            Toast.makeText(textContext, R.string.help_reader_missing,
+                           Toast.LENGTH_LONG).show();
+        } catch (SecurityException error) {
+            Toast.makeText(textContext, R.string.help_open_failed,
+                           Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // Called by the Pascal game thread through JNI.
     public void openGameHelp() {
         runOnUiThread(() -> {
-            File index = new File(new File(getFilesDir(), "game"), "help/indexR.htm");
-            if (!index.isFile()) {
+            File helpDirectory = new File(new File(getFilesDir(), "game"), "help");
+            if (!new File(helpDirectory, "indexR.htm").isFile()) {
                 Toast.makeText(textContext, R.string.help_missing, Toast.LENGTH_LONG).show();
                 return;
             }
-
-            final String readerPackage = "com.pdagate.chmreader";
-            Uri uri = new Uri.Builder()
-                .scheme("content")
-                .authority(getPackageName() + ".help")
-                .appendPath("help")
-                .appendPath("indexR.htm")
-                .build();
-            Uri helpRoot = new Uri.Builder()
-                .scheme("content")
-                .authority(getPackageName() + ".help")
-                .appendPath("help")
-                .build();
-
-            try {
-                android.content.pm.ResolveInfo reader = findChmReaderHtmlHandler();
-                android.content.ComponentName target = null;
-                if (reader != null) {
-                    target = new android.content.ComponentName(
-                        reader.activityInfo.packageName, reader.activityInfo.name);
-                } else {
-                    // Last attempt: address the installed reader's launcher
-                    // activity directly. This also covers builds whose file
-                    // association is exposed only through their own UI.
-                    Intent launcher =
-                        getPackageManager().getLaunchIntentForPackage(readerPackage);
-                    if (launcher != null)
-                        target = launcher.getComponent();
+            Toast.makeText(textContext, R.string.help_preparing, Toast.LENGTH_SHORT).show();
+            new Thread(() -> {
+                try {
+                    File sharedIndex = prepareHelpForChmReader(helpDirectory);
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed())
+                            launchChmReader(sharedIndex);
+                    });
+                } catch (Exception error) {
+                    String detail = error.getMessage() == null
+                        ? error.toString() : error.getMessage();
+                    runOnUiThread(() -> {
+                        if (!isFinishing() && !isDestroyed())
+                            Toast.makeText(textContext,
+                                textContext.getString(R.string.help_prepare_failed, detail),
+                                Toast.LENGTH_LONG).show();
+                    });
                 }
-
-                if (target == null) {
-                    Toast.makeText(textContext, R.string.help_reader_missing,
-                                   Toast.LENGTH_LONG).show();
-                    return;
-                }
-
-                grantUriPermission(readerPackage, uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                grantUriPermission(readerPackage, helpRoot,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-                helpGrantUri = helpRoot;
-
-                Intent open = new Intent(Intent.ACTION_VIEW);
-                open.setComponent(target);
-                open.setDataAndType(uri, "text/html");
-                open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                              Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-                open.setClipData(ClipData.newUri(getContentResolver(), "Game help", uri));
-                startActivity(open);
-            } catch (ActivityNotFoundException error) {
-                Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
-            } catch (SecurityException error) {
-                Toast.makeText(textContext, R.string.help_open_failed, Toast.LENGTH_LONG).show();
-            }
+            }, "publish-game-help").start();
         });
     }
 
@@ -394,11 +488,6 @@ public final class GameActivity extends SDLActivity {
     }
     @Override
     protected void onDestroy() {
-        if (helpGrantUri != null) {
-            revokeUriPermission(helpGrantUri,
-                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-            helpGrantUri = null;
-        }
         super.onDestroy();
         closeFiles(files);
         // This activity has a private :game process. A relaunch needs fresh FPC
