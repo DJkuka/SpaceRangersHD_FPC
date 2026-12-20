@@ -389,6 +389,14 @@ begin
           False
       );
   AddOptionSlider(ValueLabel, MinHudBarScalePercent, MaxHudBarScalePercent, HudBarScalePercent, 5, FormatInteger);
+  // This is a separate on/off layout option; it does not replace the legacy scale slider.
+  AddOptionLabel(
+      'LargeHudPanels',
+      OptionCaption('LargeHudPanels', 'Enlarged HUD panel backgrounds', 'Увеличенные панели интерфейса'),
+      False
+  );
+  AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), LargeHudPanelsEnabled, False);
+  AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not LargeHudPanelsEnabled, False);
   AddOptionLabel(
       'SpacePinchZoom',
       OptionCaption('SpacePinchZoom', 'Pinch to zoom in space', 'Масштабирование двумя пальцами'),
@@ -431,13 +439,6 @@ begin
   AddOptionChoice(Ord(gumAutomatic), LocalizedText('FormCfgSettings.HelpButAuto'), GameUiMode = gumAutomatic, False);
   AddOptionChoice(Ord(gumMobile), LocalizedText('FormCfgSettings.Yes'), GameUiMode = gumMobile, False);
   AddOptionChoice(Ord(gumDesktop), LocalizedText('FormCfgSettings.No'), GameUiMode = gumDesktop, False);
-  AddOptionLabel(
-      'LargeHudPanels',
-      OptionCaption('LargeHudPanels', 'Larger HUD panels', 'Увеличенные панели интерфейса'),
-      True
-  );
-  AddOptionChoice(1, LocalizedText('FormCfgSettings.Yes'), LargeHudPanelsEnabled, False);
-  AddOptionChoice(0, LocalizedText('FormCfgSettings.No'), not LargeHudPanelsEnabled, False);
   if AltResolutionSwitch or GameWindowUsesRenderResolution then
   begin
     AddOptionLabel('Resolution', LocalizedText('FormCfgSettings.Resolution'), True);
