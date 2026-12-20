@@ -1987,6 +1987,11 @@ begin
     // until its screens close; their callbacks still own the old layout.
     RestartNeeded := True;
   end;
+  Index := GetOptionValue('LargeHudPanels');
+  if Boolean(Index) <> LargeHudPanelsEnabled then
+    RestartNeeded := True;
+  LargeHudPanelsEnabled := Boolean(Index);
+  UserSettingsConfig.SetOrAddParam('LargeHudPanels', BoolToWideString(LargeHudPanelsEnabled));
   Index := GetOptionValue('Resolution');
   if Index >= 0 then
   begin
