@@ -80,8 +80,7 @@ public final class GameActivity extends SDLActivity {
                 grantUriPermission("com.pdagate.chmreader", helpRoot,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
                 helpGrantUri = helpRoot;
-                startActivity(Intent.createChooser(intent, textContext.getString(
-                    R.string.help_open_with)));
+                startActivity(Intent.createChooser(intent, null));
             } catch (ActivityNotFoundException error) {
                 Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
             } catch (SecurityException error) {
