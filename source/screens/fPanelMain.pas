@@ -395,14 +395,19 @@ begin
   end;
   Delta := Classes.Point(Panel.ClientSize.X - GameScreenWidth, Panel.ClientSize.Y - GameScreenHeight);
 
-  // Transform all children of the common bottom-bar container as two groups.
-  // This keeps button spacing and associated indicators in proportion rather
-  // than enlarging individual buttons into their neighbours.
-  ScaleBarChildren(ShipButton.Parent);
+  // In enlarged-panel mode only the background grows. Native controls,
+  // icon positions and hit targets stay at their original absolute positions.
+  if not LargeHudPanelsEnabled then
+  begin
+    // Transform all children of the common bottom-bar container as two groups.
+    // This keeps button spacing and associated indicators in proportion rather
+    // than enlarging individual buttons into their neighbours.
+    ScaleBarChildren(ShipButton.Parent);
 
-  // The message-icon strip is a separate full-width panel. Its contents are
-  // left-anchored and scaled independently; the strip itself keeps its width.
-  ScaleBarChildren(MessagePanel);
+    // The message-icon strip is a separate full-width panel. Its contents are
+    // left-anchored and scaled independently; the strip itself keeps its width.
+    ScaleBarChildren(MessagePanel);
+  end;
 
   AlignBarPart('PanelPlanet', True);
   AlignBarPart('PanelPlanetNO', True);
