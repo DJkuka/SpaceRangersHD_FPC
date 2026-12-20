@@ -35,6 +35,7 @@ public final class GameActivity extends SDLActivity {
     private GameFiles files;
     private int densityDpi;
     private ArcadeControls arcadeControls;
+    private Uri helpGrantUri;
 
     // Called on SDL's game thread; Android views belong to the UI thread.
     public void setArcadeControls(int controls) {
@@ -62,9 +63,22 @@ public final class GameActivity extends SDLActivity {
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setPackage("com.pdagate.chmreader");
             intent.setDataAndType(uri, "text/html");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
             intent.setClipData(ClipData.newUri(getContentResolver(), "Game help", uri));
+            Uri helpRoot = new Uri.Builder()
+                .scheme("content")
+                .authority(getPackageName() + ".help")
+                .appendPath("help")
+                .build();
             try {
+                if (intent.resolveActivity(getPackageManager()) == null) {
+                    Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
+                    return;
+                }
+                grantUriPermission("com.pdagate.chmreader", helpRoot,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                helpGrantUri = helpRoot;
                 startActivity(intent);
             } catch (ActivityNotFoundException error) {
                 Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
@@ -333,6 +347,11 @@ public final class GameActivity extends SDLActivity {
     }
     @Override
     protected void onDestroy() {
+        if (helpGrantUri != null) {
+            revokeUriPermission(helpGrantUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            helpGrantUri = null;
+        }
         super.onDestroy();
         closeFiles(files);
         // This activity has a private :game process. A relaunch needs fresh FPC
