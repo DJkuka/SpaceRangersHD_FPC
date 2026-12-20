@@ -6,7 +6,7 @@ interface
 
 uses
   GI_Image,
-  GI_Main,
+  GI_MessageLoop,
   Types;
 
 procedure ExpandPanelBackground(
