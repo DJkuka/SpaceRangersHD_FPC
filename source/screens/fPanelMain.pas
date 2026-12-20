@@ -303,6 +303,8 @@ begin
   DateLabel := Self.Screen.GetByName('PM_Date') as TLabelGI;
   DateNextImage := Self.Screen.GetByName('PM_DateNextImage') as TImageGI;
   NextDateLabel := Self.Screen.GetByName('PM_DateNew') as TLabelGI;
+  if LargeHudPanelsEnabled then
+    ExpandPanelBackground(ShipButton.Parent, BackgroundImage, 0, 20);
   Self.Screen.SetHelpCallback(ShowControlHelp);
   CurrentDateColor := GetStyleColorGI('PanelMain.TextColor', 200, 240, 255);
   AdvancingDateColor := GetStyleColorGI('PanelMain.DateTransitionColor', 6, 166, 198);
