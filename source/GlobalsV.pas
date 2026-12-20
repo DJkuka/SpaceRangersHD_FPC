@@ -199,6 +199,8 @@ var
 
   HudBarScalePercent: Integer = 100;
 
+  LargeHudPanelsEnabled: Boolean = False;
+
   SpacePinchZoom: Boolean = True;
 
   FilmSpeed: Integer = 1;
