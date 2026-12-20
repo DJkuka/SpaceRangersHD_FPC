@@ -303,7 +303,7 @@ begin
   DateLabel := Self.Screen.GetByName('PM_Date') as TLabelGI;
   DateNextImage := Self.Screen.GetByName('PM_DateNextImage') as TImageGI;
   NextDateLabel := Self.Screen.GetByName('PM_DateNew') as TLabelGI;
-  if LargeHudPanelsEnabled then
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
     ExpandPanelBackground(ShipButton.Parent, BackgroundImage, 0, 20);
   Self.Screen.SetHelpCallback(ShowControlHelp);
   CurrentDateColor := GetStyleColorGI('PanelMain.TextColor', 200, 240, 255);
@@ -383,7 +383,7 @@ var
   end;
 
 begin
-  if LargeHudPanelsEnabled then
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
     ScaleFactor := 1
   else
     ScaleFactor := EnsureRange(HudBarScalePercent, MinHudBarScalePercent, MaxHudBarScalePercent) / 100.0;
@@ -397,7 +397,7 @@ begin
 
   // In enlarged-panel mode only the background grows. Native controls,
   // icon positions and hit targets stay at their original absolute positions.
-  if not LargeHudPanelsEnabled then
+  if not (LargeHudPanelsEnabled and GameMobileUiEnabled) then
   begin
     // Transform all children of the common bottom-bar container as two groups.
     // This keeps button spacing and associated indicators in proportion rather
@@ -424,7 +424,7 @@ function TfPanelMain.ContentLayoutHeight: Integer;
 var
   BarScale: Single;
 begin
-  if LargeHudPanelsEnabled then
+  if LargeHudPanelsEnabled and GameMobileUiEnabled then
     BarScale := 1
   else
     BarScale := HudBarScalePercent / 100.0;
