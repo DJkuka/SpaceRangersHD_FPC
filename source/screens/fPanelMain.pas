@@ -421,9 +421,15 @@ begin
 end;
 
 function TfPanelMain.ContentLayoutHeight: Integer;
+var
+  BarScale: Single;
 begin
+  if LargeHudPanelsEnabled then
+    BarScale := 1
+  else
+    BarScale := HudBarScalePercent / 100.0;
   Result := GameScreenHeight
-      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * HudBarScalePercent / 100.0 - 1));
+      - Round(ShipButton.Parent.ClientSize.Y * (Panel.DisplayScale * BarScale - 1));
 end;
 
 function TfPanelMain.ContentBounds: TRect;
