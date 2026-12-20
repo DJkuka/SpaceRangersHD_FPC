@@ -13,6 +13,7 @@ uses
   GI_Label,
   GI_MessageLoop,
   GI_Panel,
+  GI_PanelExpand,
   GI_PanelScrollBar,
   Types;
 
