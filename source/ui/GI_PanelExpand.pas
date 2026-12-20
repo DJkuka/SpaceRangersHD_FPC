@@ -5,9 +5,19 @@ unit GI_PanelExpand;
 interface
 
 uses
+  Classes,
   GI_Image,
   GI_MessageLoop,
   Types;
+
+procedure ExpandPanelBackground(
+    Panel: TObjectGI;
+    Background: TImageGI;
+    HorizontalPercent: Integer;
+    VerticalPercent: Integer
+);
+
+implementation
 
 procedure ExpandPanelBackground(
     Panel: TObjectGI;
@@ -36,10 +46,15 @@ begin
   PanelSize := Panel.ClientSize;
   BackgroundPosition := Background.LocalPosition;
   BackgroundSize := Background.ClientSize;
+
   // For right-side panels, the added width is placed on the left, toward the
   // center of the 2000x1200 viewport. The bottom edge remains fixed.
-  PaddingX := Max(0, Round(PanelSize.X * HorizontalPercent / 100.0));
-  PaddingY := Max(0, Round(PanelSize.Y * VerticalPercent / 100.0));
+  PaddingX := Round(PanelSize.X * HorizontalPercent / 100.0);
+  PaddingY := Round(PanelSize.Y * VerticalPercent / 100.0);
+  if PaddingX < 0 then
+    PaddingX := 0;
+  if PaddingY < 0 then
+    PaddingY := 0;
   if (PaddingX = 0) and (PaddingY = 0) then
     Exit;
 
