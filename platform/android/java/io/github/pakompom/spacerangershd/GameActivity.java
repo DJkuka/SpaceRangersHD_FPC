@@ -45,8 +45,31 @@ public final class GameActivity extends SDLActivity {
         });
     }
 
-    // Invoked from the Pascal game thread through JNI. The external reader
-    // receives a temporary read-only URI for the installed game's help tree.
+    // Invoked from the Pascal game thread through JNI. Chm Reader X registers
+    // its HTML association for file:// requests from selected file managers,
+    // not necessarily for content:// requests. Resolve that file association
+    // first, then target the same exported activity with our grantable URI.
+    private android.content.pm.ResolveInfo findChmReaderHtmlHandler() {
+        final String readerPackage = "com.pdagate.chmreader";
+        Uri fileProbe = Uri.fromFile(
+            new File(getFilesDir(), "game/help/indexR.htm"));
+        String[] mimeTypes = {"text/html", "application/octet-stream", "*/*"};
+        for (String mimeType : mimeTypes) {
+            Intent probe = new Intent(Intent.ACTION_VIEW);
+            probe.addCategory(Intent.CATEGORY_DEFAULT);
+            probe.setDataAndType(fileProbe, mimeType);
+            for (android.content.pm.ResolveInfo candidate :
+                    getPackageManager().queryIntentActivities(
+                        probe, android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)) {
+                if (candidate.activityInfo != null &&
+                    candidate.activityInfo.exported &&
+                    readerPackage.equals(candidate.activityInfo.packageName))
+                    return candidate;
+            }
+        }
+        return null;
+    }
+
     public void openGameHelp() {
         runOnUiThread(() -> {
             File index = new File(new File(getFilesDir(), "game"), "help/indexR.htm");
@@ -54,33 +77,56 @@ public final class GameActivity extends SDLActivity {
                 Toast.makeText(textContext, R.string.help_missing, Toast.LENGTH_LONG).show();
                 return;
             }
+
+            final String readerPackage = "com.pdagate.chmreader";
             Uri uri = new Uri.Builder()
                 .scheme("content")
                 .authority(getPackageName() + ".help")
                 .appendPath("help")
                 .appendPath("indexR.htm")
                 .build();
-            Intent intent = new Intent(Intent.ACTION_VIEW);
-            intent.setPackage("com.pdagate.chmreader");
-            intent.setDataAndType(uri, "text/html");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-            intent.setClipData(ClipData.newUri(getContentResolver(), "Game help", uri));
             Uri helpRoot = new Uri.Builder()
                 .scheme("content")
                 .authority(getPackageName() + ".help")
                 .appendPath("help")
                 .build();
+
             try {
-                // Let Android select the installed HTML reader. Do not pin a
-                // package name: app variants and store builds may use a
-                // different application ID, even when the displayed name
-                // is "Chm Reader X".
-                intent.setPackage(null);
-                grantUriPermission("com.pdagate.chmreader", helpRoot,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                android.content.pm.ResolveInfo reader = findChmReaderHtmlHandler();
+                android.content.ComponentName target = null;
+                if (reader != null) {
+                    target = new android.content.ComponentName(
+                        reader.activityInfo.packageName, reader.activityInfo.name);
+                } else {
+                    // Last attempt: address the installed reader's launcher
+                    // activity directly. This also covers builds whose file
+                    // association is exposed only through their own UI.
+                    Intent launcher =
+                        getPackageManager().getLaunchIntentForPackage(readerPackage);
+                    if (launcher != null)
+                        target = launcher.getComponent();
+                }
+
+                if (target == null) {
+                    Toast.makeText(textContext, R.string.help_reader_missing,
+                                   Toast.LENGTH_LONG).show();
+                    return;
+                }
+
+                grantUriPermission(readerPackage, uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                grantUriPermission(readerPackage, helpRoot,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
                 helpGrantUri = helpRoot;
-                startActivity(Intent.createChooser(intent, null));
+
+                Intent open = new Intent(Intent.ACTION_VIEW);
+                open.setComponent(target);
+                open.setDataAndType(uri, "text/html");
+                open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
+                              Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                open.setClipData(ClipData.newUri(getContentResolver(), "Game help", uri));
+                startActivity(open);
             } catch (ActivityNotFoundException error) {
                 Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
             } catch (SecurityException error) {
