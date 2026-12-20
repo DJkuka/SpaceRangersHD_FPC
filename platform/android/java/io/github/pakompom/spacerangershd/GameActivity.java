@@ -8,6 +8,8 @@ import android.net.Uri;
 import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.Environment;
+import android.database.Cursor;
+import android.provider.MediaStore;
 import android.os.StrictMode;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -51,16 +53,46 @@ public final class GameActivity extends SDLActivity {
     private File findImportedHelpIndex() {
         String relativeRoot = getSharedPreferences("game-help", MODE_PRIVATE)
                                   .getString("relative_root", null);
-        if (relativeRoot == null || !relativeRoot.startsWith(
-                Environment.DIRECTORY_DOWNLOADS + "/SpaceRangersHD-GameHelp/" +
-                getPackageName() + "/"))
+        String expectedPrefix = Environment.DIRECTORY_DOWNLOADS +
+            "/SpaceRangersHD-GameHelp/" + getPackageName() + "/";
+        if (relativeRoot == null || !relativeRoot.startsWith(expectedPrefix))
             return null;
-        String suffix = relativeRoot.substring(
-            (Environment.DIRECTORY_DOWNLOADS + "/").length());
-        File downloads = Environment.getExternalStoragePublicDirectory(
-            Environment.DIRECTORY_DOWNLOADS);
-        File index = new File(new File(downloads, suffix), "indexR.htm");
-        return index;
+
+        // Resolve the exact file MediaStore published during game import.
+        // Do not reconstruct a filesystem path from RELATIVE_PATH: on scoped
+        // storage the provider's actual DATA path is the authoritative path.
+        String[] projection = {
+            MediaStore.MediaColumns.DISPLAY_NAME,
+            MediaStore.MediaColumns.DATA
+        };
+        try (Cursor cursor = getContentResolver().query(
+                MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+                projection,
+                MediaStore.MediaColumns.RELATIVE_PATH + "=?",
+                new String[] {relativeRoot},
+                null)) {
+            if (cursor == null)
+                return null;
+            int nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME);
+            int dataColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DATA);
+            if (nameColumn < 0 || dataColumn < 0)
+                return null;
+
+            while (cursor.moveToNext()) {
+                String name = cursor.getString(nameColumn);
+                if (name == null || !"indexR.htm".equalsIgnoreCase(name) ||
+                    cursor.isNull(dataColumn))
+                    continue;
+                File index = new File(cursor.getString(dataColumn));
+                if (index.isFile() && index.length() > 0)
+                    return index;
+            }
+        } catch (RuntimeException error) {
+            // A missing/inaccessible MediaStore row must not launch the reader
+            // with a guessed or nonexistent file path.
+            return null;
+        }
+        return null;
     }
 
     private void launchChmReader(File htmlFile) {
