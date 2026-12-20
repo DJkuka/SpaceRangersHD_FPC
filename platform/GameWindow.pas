@@ -83,6 +83,7 @@ function ShowGameCursor(Show: Boolean): Integer;
 procedure SetGameWindowTitle(const Title: UnicodeString);
 procedure MinimizeGameWindow;
 function OpenGameURL(const URL: UnicodeString): Boolean;
+function OpenGameHelp(const URL: UnicodeString): Boolean;
 function GetGameClipboard: UnicodeString;
 procedure SetGameClipboard(const Text: UnicodeString);
 procedure DiscardGameTextCharacter;
@@ -1740,6 +1741,19 @@ end;
 procedure MinimizeGameWindow;
 begin
   SDL_MinimizeWindow(GameSDLWindow);
+end;
+
+{$IFDEF ANDROID}
+function AndroidOpenGameHelp: LongInt; cdecl; external name 'sr_open_game_help';
+{$ENDIF}
+
+function OpenGameHelp(const URL: UnicodeString): Boolean;
+begin
+{$IFDEF ANDROID}
+  Result := AndroidOpenGameHelp <> 0;
+{$ELSE}
+  Result := OpenGameURL(URL);
+{$ENDIF}
 end;
 
 function OpenGameURL(const URL: UnicodeString): Boolean;
