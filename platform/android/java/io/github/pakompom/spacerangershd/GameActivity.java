@@ -72,28 +72,16 @@ public final class GameActivity extends SDLActivity {
                 .appendPath("help")
                 .build();
             try {
-                // Do not use resolveActivity() as an installation test here.
-                // Chm Reader X may advertise file-manager associations that are
-                // not reported for this content-URI/MIME combination. Attempt
-                // the explicit launch first and let Android report the result.
+                // Let Android select the installed HTML reader. Do not pin a
+                // package name: app variants and store builds may use a
+                // different application ID, even when the displayed name
+                // is "Chm Reader X".
+                intent.setPackage(null);
                 grantUriPermission("com.pdagate.chmreader", helpRoot,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
                 helpGrantUri = helpRoot;
-                try {
-                    startActivity(intent);
-                } catch (ActivityNotFoundException htmlNotHandled) {
-                    // Some reader builds register a generic file handler rather
-                    // than a text/html handler. Retry the same read-only URI as
-                    // a generic file, still targeting Chm Reader X.
-                    Intent fileIntent = new Intent(Intent.ACTION_VIEW);
-                    fileIntent.setPackage("com.pdagate.chmreader");
-                    fileIntent.setDataAndType(uri, "*/*");
-                    fileIntent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION |
-                                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-                    fileIntent.setClipData(ClipData.newUri(
-                        getContentResolver(), "Game help", uri));
-                    startActivity(fileIntent);
-                }
+                startActivity(Intent.createChooser(intent, textContext.getString(
+                    R.string.help_open_with)));
             } catch (ActivityNotFoundException error) {
                 Toast.makeText(textContext, R.string.help_reader_missing, Toast.LENGTH_LONG).show();
             } catch (SecurityException error) {
